@@ -1,0 +1,121 @@
+component bedmesh "Bed mesh Z compensation in realtime: the mesh height under the commanded X / Y, every servo period";
+
+description """
+Replaces the userspace \\fBcompensation\\fR script (50 ms updates from
+halui's work-coordinate position, then LinuxCNC's external offset at 20 %
+of Z's speed): its correction reached Z 10-30 mm after the nozzle had
+passed, so top layers were squashed going one way and starved the other.
+
+.nf
+net bed-mesh-x axis.x.pos-cmd => bed-mesh.x       (machine coordinates)
+net bed-mesh-y axis.y.pos-cmd => bed-mesh.y
+net bed-mesh-offset bed-mesh.offset => zmesh-0.offset   (LinuxCNC offset per Z joint)
+.fi
+
+\\fBoffset\\fR is the mesh height at (\\fBx\\fR, \\fBy\\fR), bilinear between the
+grid points, the edge value outside the grid (like Klipper). It moves to
+the target at most \\fBmax-rate\\fR mm/s, so switching on / off or a new mesh
+never jumps Z; while \\fBenable\\fR or \\fBhomed\\fR is off the target is 0.
+
+\\fBLoading a mesh\\fR (the machine backend, from bed_mesh_active.txt): for
+each point set \\fBload-index\\fR (row by row, X fastest) and \\fBload-value\\fR
+(mm), toggle \\fBload-strobe\\fR and wait until \\fBload-ack\\fR equals it. Then
+set \\fBnx\\fR, \\fBny\\fR, \\fBx-min\\fR, \\fBx-max\\fR, \\fBy-min\\fR, \\fBy-max\\fR and toggle
+\\fBcommit\\fR: the staged points become the mesh at once (\\fBcommit-ack\\fR
+follows; \\fBvalid\\fR says whether the grid was accepted).
+""";
+
+pin in float x "Commanded X (machine coordinates)";
+pin in float y "Commanded Y (machine coordinates)";
+pin in bit enable "Compensation on";
+pin in bit homed = 1 "Z is homed (net joint.N.homed): off, the target is 0 - homing with the offset in would shift Z's home by it";
+pin out float offset "The Z offset now (mm)";
+pin out float target "The mesh height at x / y (0 while off or without a mesh)";
+pin out bit valid "A mesh is loaded";
+
+pin in s32 load_index "Point to stage (row * nx + column)";
+pin in float load_value "Its height (mm)";
+pin in bit load_strobe "Toggle: stage load-value at load-index";
+pin out bit load_ack "Equals load-strobe once staged";
+pin in s32 nx "Grid points along X";
+pin in s32 ny "Grid points along Y";
+pin in float x_min;
+pin in float x_max;
+pin in float y_min;
+pin in float y_max;
+pin in bit commit "Toggle: the staged points become the mesh";
+pin out bit commit_ack "Equals commit once taken over";
+
+param rw float max_rate = 5.0 "How fast the offset may change (mm/s)";
+
+variable double stage[400];
+variable double grid[400];
+variable int gnx = 0;
+variable int gny = 0;
+variable double gx0 = 0;
+variable double gx1 = 0;
+variable double gy0 = 0;
+variable double gy1 = 0;
+
+license "GPL";
+author "LinuxCNC_UI";
+
+function _ fp "Interpolate and ramp the offset";
+;;
+
+#define MAXP 400
+
+static double clampd(double v, double lo, double hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
+
+static double height(struct __comp_state *__comp_inst, double px, double py)
+{
+    double fx, fy, tx, ty, z00, z10, z01, z11;
+    int i, j;
+    fx = (clampd(px, gx0, gx1) - gx0) / (gx1 - gx0) * (gnx - 1);
+    fy = (clampd(py, gy0, gy1) - gy0) / (gy1 - gy0) * (gny - 1);
+    i = (int)fx;
+    j = (int)fy;
+    if (i > gnx - 2) i = gnx - 2;
+    if (j > gny - 2) j = gny - 2;
+    tx = fx - i;
+    ty = fy - j;
+    z00 = grid[j * gnx + i];
+    z10 = grid[j * gnx + i + 1];
+    z01 = grid[(j + 1) * gnx + i];
+    z11 = grid[(j + 1) * gnx + i + 1];
+    return (z00 * (1 - tx) + z10 * tx) * (1 - ty) + (z01 * (1 - tx) + z11 * tx) * ty;
+}
+
+FUNCTION(_) {
+    double goal, step;
+    int k;
+
+    /* staging, one point per toggle */
+    if (load_strobe != load_ack) {
+        if (load_index >= 0 && load_index < MAXP) stage[load_index] = load_value;
+        load_ack = load_strobe;
+    }
+    /* take the staged mesh over at once */
+    if (commit != commit_ack) {
+        if (nx >= 2 && ny >= 2 && nx * ny <= MAXP && x_max > x_min && y_max > y_min) {
+            for (k = 0; k < nx * ny; k++) grid[k] = stage[k];
+            gnx = nx; gny = ny;
+            gx0 = x_min; gx1 = x_max; gy0 = y_min; gy1 = y_max;
+            valid = 1;
+        } else {
+            valid = 0;
+            gnx = gny = 0;
+        }
+        commit_ack = commit;
+    }
+
+    goal = (enable && homed && valid && gnx >= 2) ? height(__comp_inst, x, y) : 0.0;
+    target = goal;
+    step = max_rate > 0 ? max_rate * fperiod : 1e9;
+    if (goal > offset + step) offset += step;
+    else if (goal < offset - step) offset -= step;
+    else offset = goal;
+}

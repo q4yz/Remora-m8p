@@ -32,6 +32,8 @@ jobs:
         run: sh LinuxCNC/Components/Extruder/test/run.sh
       - name: Joint shape component (input shaper off with the machine)
         run: sh LinuxCNC/Components/JointShape/test/run.sh
+      - name: Bed mesh component (realtime Z compensation)
+        run: sh LinuxCNC/Components/BedMesh/test/run.sh
 
   firmware:
     name: ${{ matrix.target }}
