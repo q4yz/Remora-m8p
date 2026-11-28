@@ -26,6 +26,13 @@ accelerometer.
 
 The feedback is mapped back (\\fBpos-fb-out\\fR = input + stepgen error),
 so LinuxCNC's following error is the step generator's own.
+
+\\fBenable\\fR (net \\fBmotion.motion-enabled\\fR): while the machine is off
+or in E-stop LinuxCNC copies the feedback into the command every period;
+through the shaper's delays that is a closed loop on the edge of
+stability (it rang at ~47 Hz, the DRO jumped by mm, soft-limit errors
+followed). Off, the shaper and the test signal are bypassed and the
+history restarts from the position when the machine comes on.
 """;
 
 pin in float pos_cmd_in "The joint's motor-pos-cmd";
@@ -35,6 +42,7 @@ pin in float skew_factor = 0.0 "Skew: x - skew_factor * skew_ref (Klipper's xy f
 pin in float shaper_freq = 0.0 "Input shaper frequency (Hz), 0 = off";
 pin in float test_amp = 0.0 "Resonance test amplitude (mm), 0 = off";
 pin in float test_freq = 0.0 "Resonance test frequency (Hz)";
+pin in bit enable = 1 "The machine is on (motion.motion-enabled); off bypasses the shaper";
 pin out float pos_cmd_out "The shaped position for the step generator";
 pin out float pos_fb_out "The feedback mapped back for the joint's motor-pos-fb";
 pin out bit shaper_active "A shaper is applied now";
@@ -135,6 +143,17 @@ FUNCTION(_) {
     double shaped = x;
     int i, still = 1;
     double amp_target, alpha;
+
+    if (!enable) {
+        /* LinuxCNC follows the feedback: no delays in that loop */
+        filled = 0;          /* the history restarts at x when the machine comes on */
+        amp_now = 0.0;
+        phase = 0.0;
+        shaper_active = 0;
+        pos_cmd_out = x;
+        pos_fb_out = pos_cmd_in + (pos_fb_in - x);
+        return;
+    }
 
     /* history of the (skewed) input, newest at head */
     head = (head + 1) % HIST;
