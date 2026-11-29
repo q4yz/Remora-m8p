@@ -9,7 +9,7 @@
 
 /* pins / params / variables, as halcompile names them */
 static double pos_cmd_in, pos_fb_in, skew_ref, skew_factor, shaper_freq, test_amp, test_freq;
-static double pos_cmd_out, pos_fb_out;
+static double pos_cmd_out, pos_fb_out, align_delay, own_delay, active_align = -1.0;
 static int shaper_active, enable = 1, shaper_type = 4;
 static double damping = 0.1;
 static double hist[512];
@@ -31,7 +31,8 @@ static void check(int ok, const char *what) {
 }
 
 static void reset(int en) {
-    head = filled = n_imp = 0; active_freq = -1; active_type = -1; active_damping = -1;
+    head = filled = n_imp = 0; active_freq = -1; active_type = -1; active_damping = -1; active_align = -1;
+    align_delay = 0;
     phase = amp_now = 0; enable = en; shaper_freq = 74.4; shaper_type = 4; skew_factor = 0;
 }
 
@@ -75,7 +76,37 @@ static double fast_move_then_off(int fix) {
     return worst;
 }
 
+/* a joint at constant speed (300 mm/s) after standing: how far its output
+ * lags the planner's command (mm), with this instance's settings */
+static double lag_at_speed(double freq, int type, double align) {
+    reset(1);
+    shaper_freq = freq; shaper_type = type; align_delay = align;
+    double cmd = 0;
+    for (int i = 0; i < 50; i++) { pos_cmd_in = cmd; pos_fb_in = cmd; step(); }   /* still: settings taken over */
+    for (int i = 0; i < 300; i++) {
+        cmd += 0.3;
+        pos_cmd_in = cmd;
+        pos_fb_in = pos_cmd_out;
+        step();
+    }
+    return pos_cmd_in - pos_cmd_out;
+}
+
 int main(void) {
+    /* time alignment: X shaped (EI 74.4 Hz), Z / the extruder unshaped */
+    double x_alone = lag_at_speed(74.4, 4, 0.0);
+    double x_delay = own_delay;
+    double z_alone = lag_at_speed(0.0, 0, 0.0);
+    double y_alone = lag_at_speed(91.4, 4, 0.0);
+    double y_delay = own_delay;
+    double align = x_delay > y_delay ? x_delay : y_delay;
+    double x = lag_at_speed(74.4, 4, align), y = lag_at_speed(91.4, 4, align), z = lag_at_speed(0.0, 0, align);
+    printf("  300 mm/s: lag behind the planner without alignment X %.2f Y %.2f Z %.2f mm; aligned (%.2f ms) X %.3f Y %.3f Z %.3f mm\n",
+           x_alone, y_alone, z_alone, align * 1000, x, y, z);
+    check(x_alone > 1.5 && z_alone < 0.01, "the bug: X lags 1.7 mm behind Z / the extruder at 300 mm/s");
+    check(fabs(x - z) < 0.01 && fabs(y - z) < 0.01, "aligned: X, Y and Z lag the same (all joints in step)");
+
+
     double fm_old = fast_move_then_off(0), fm_new = fast_move_then_off(1);
     printf("  fast move the board cannot follow, then E-stop: DRO jump per period 4-5 s later: shaper on %.3f mm, bypassed %.2e mm\n", fm_old, fm_new);
     check(fm_old > 0.01, "the bug: after E-stop the DRO keeps jumping");
