@@ -19,6 +19,8 @@ static double safe_target_temp, safe_pwm_out, pos_cmd_out, pos_fb_out, pa_offset
 static int heatsink_fan, temp_ready, cold_extrude, fault_range, fault_watchdog;
 static double timer, saved_temp, moving_time, flow_base_in, flow_base_out, flow_factor = 1.0, pa_last_in, pa_value;
 static int cold_reported, flow_started;
+static double ve_ratio, path_vel, ve_delay, ve_vel, ve_pos, ve_hist[512], ve_total;
+static int motion_type, program_running, ve_head;
 static const double fperiod = 0.001;
 
 static void step(void) {
@@ -66,8 +68,66 @@ static struct result run(double e_dist, double e_speed, double xy_speed, double 
     return r;
 }
 
+/* velocity extrusion: a printing move at path_v mm/s for t seconds with
+ * ratio q, LinuxCNC's A standing still; the stepgen follows exactly */
+static void ve_reset(void) {
+    pos_cmd_in = pos_fb_in = 0; flow_started = 0; pa_value = 0; pa_last_in = 0; flow_percent = 100;
+    ve_total = 0; ve_head = 0; for (int i = 0; i < 512; i++) ve_hist[i] = 0;
+    pressure_advance = 0; vel_x = 0; vel_y = 0; vel_cmd = 0; machine_enabled = 1; program_running = 1;
+    ve_delay = 0; current_temp = 210; cold_extrude = 0; moving_time = 0;
+    ve_ratio = 0; path_vel = 0; motion_type = 0;
+}
+
+static double ve_run(double q, double path_v, int type, double seconds) {
+    ve_ratio = q; path_vel = path_v; motion_type = type;
+    for (int i = 0; i < (int)(seconds / fperiod + 0.5); i++) {
+        step();
+        pos_fb_in = pos_cmd_out;                /* the stepgen follows */
+    }
+    return pos_cmd_out;
+}
+
 int main(void) {
     struct result r;
+
+    /* velocity extrusion */
+    ve_reset();
+    double e = ve_run(0.0333, 300.0, 2, 1.0);   /* 300 mm of wall at 0.0333 mm/mm */
+    printf("  velocity extrusion: 300 mm/s x 1 s at Q 0.0333 -> %.3f mm of filament\n", e);
+    check(fabs(e - 9.99) < 0.02, "a feed move extrudes ratio x path length");
+    /* the stepgen follows one period late: at most one period's extrusion */
+    check(fabs(pos_fb_out - pos_cmd_in) < 0.011, "LinuxCNC's A sees no following error from it");
+    double before = pos_cmd_out;
+    check(fabs(ve_run(0.0333, 500.0, 1, 0.5) - before) < 1e-12, "a rapid (motion type 1) never extrudes, even with a stale Q");
+    program_running = 0;
+    check(fabs(ve_run(0.0333, 100.0, 2, 0.5) - before) < 1e-12, "nothing without a running program (an MDI move after an abort)");
+    program_running = 1;
+    double wipe = ve_run(-0.02, 100.0, 3, 0.1);
+    check(wipe < before, "a wipe (negative Q, arc move) retracts while moving");
+    flow_percent = 50;
+    double b2 = pos_cmd_out;
+    check(fabs(ve_run(0.04, 100.0, 2, 1.0) - b2 - 2.0) < 0.01, "the flow scales it (50 %: half)");
+    current_temp = 100;
+    ve_run(0.04, 100.0, 2, 0.2);
+    check(cold_extrude, "the cold-extrusion guard sees velocity extrusion");
+
+    /* delayed by the shapers' time alignment */
+    ve_reset(); ve_delay = 0.006;
+    ve_ratio = 0.05; path_vel = 100; motion_type = 2;
+    step(); step(); step();
+    check(ve_vel == 0.0, "delayed: nothing in the first ms");
+    for (int i = 0; i < 10; i++) step();
+    check(fabs(ve_vel - 5.0) < 1e-9, "then the rate, 6 ms later");
+
+    /* a step of the ratio at speed: pressure advance stays smooth */
+    ve_reset(); pressure_advance = 0.04; vel_x = 200; max_velocity = 0;
+    ve_run(0.03, 200.0, 2, 0.5);
+    double pa_before = pa_offset, biggest = 0, last = pa_offset;
+    ve_ratio = 0.06;
+    for (int i = 0; i < 100; i++) { step(); pos_fb_in = pos_cmd_out; if (fabs(pa_offset - last) > biggest) biggest = fabs(pa_offset - last); last = pa_offset; }
+    check(pa_offset > pa_before && biggest < 0.01, "a step of Q moves the PA offset smoothly (no one-cycle kick)");
+    ve_reset();
+
 
     /* before: PA on every forward move, no speed limit (vel_x forced) */
     r = run(0.8, 35, 1000, 0.04, 0);

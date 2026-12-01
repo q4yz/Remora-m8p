@@ -28,6 +28,23 @@ joint's MAX_VELOCITY; 0 = no limit): a CAN node's step generator has a
 hard step-rate limit, and LinuxCNC never sees the offset to plan for it.
 Ignored while homing and for jumps (> 500 mm/s).
 
+\\fBVelocity extrusion\\fR: LinuxCNC's planner does not blend or look ahead
+across segments that move an A / B / C axis (tp.c: "rotary motion,
+aborting blend arc") - with the extruder as A every printing move came
+out as a string of small stops. Printing moves are therefore pure X / Y /
+Z moves: the uploaded file sets the extrusion per mm of path with
+\\fBM67 E0 Q\\fR<mm/mm> (\\fBve-ratio\\fR, motion.analog-out-00) and this
+component moves the extruder at \\fBve-ratio\\fR × \\fBpath-vel\\fR
+(motion.current-vel) × the flow, on top of the A joint (which keeps the
+retracts). Only during feed / arc moves (\\fBmotion-type\\fR 2 / 3: never a
+rapid, a probe move or a jog), while a program runs
+(\\fBprogram-running\\fR) and the machine is on, not while homing. Delayed by
+\\fBve-delay\\fR (the input shapers' time alignment, s) so it stays in step
+with the shaped X / Y. The feedback removes it again: LinuxCNC's A has no
+following error from it. Pressure advance sees the total extruder speed
+and stays smoothed (a step of the ratio does not kick the motor); the
+cold-extrusion guard counts it too.
+
 .nf
 loadrt extruder names=extruder-heater_extruder
 addf extruder-heater_extruder servo-thread
@@ -61,6 +78,11 @@ pin in float flow_percent = 100.0 "Flow: extrusion in percent, 10 ... 500 (0 = 1
 pin in float pressure_advance = 0.0 "Pressure advance: mm of extra extruder position per mm/s (0 = off)";
 pin in float vel_x "Pressure advance: the X joint's vel-cmd (PA only while X / Y move)";
 pin in float vel_y "Pressure advance: the Y joint's vel-cmd";
+pin in float ve_ratio "Velocity extrusion: mm of filament per mm of path (motion.analog-out-00, M67 E0 Q)";
+pin in float path_vel "Velocity extrusion: the planner's path speed (motion.current-vel, mm/s)";
+pin in s32 motion_type "Velocity extrusion: motion.motion-type (2 feed, 3 arc: the only ones that extrude)";
+pin in bit program_running "Velocity extrusion: a program runs (halui.program.is-running)";
+pin in float ve_delay = 0.0 "Velocity extrusion: delay (s) - the input shapers' time alignment";
 
 // --- User Parameters ---
 param rw float min_valid_temp = 5.0 "Failsafe: Tripped if sensor disconnects";
@@ -83,6 +105,8 @@ pin out bit cold_extrude "True while the extruder is commanded to move below min
 pin out float pos_cmd_out "Flow: the scaled position for the stepgen";
 pin out float pos_fb_out "Flow: the feedback scaled back for the joint's motor-pos-fb";
 pin out float pa_offset "Pressure advance: the extra position applied now (mm)";
+pin out float ve_vel "Velocity extrusion: the extruder speed it adds now (mm/s)";
+pin out float ve_pos "Velocity extrusion: the extruder position it added so far (mm)";
 
 // Safety Faults (Wire these to an OR2 gate, then to E-stop)
 pin out bit fault_range "True if sensor reads < 5 or > 290";
@@ -99,6 +123,9 @@ variable double flow_factor = 1.0;
 variable int flow_started = 0;
 variable double pa_last_in = 0.0;
 variable double pa_value = 0.0;
+variable double ve_hist[512];
+variable int ve_head = 0;
+variable double ve_total = 0.0;
 
 license "GPL";
 
@@ -133,10 +160,25 @@ FUNCTION(_) {
     // 4. Extruder Ready Signal
     temp_ready = (current_temp >= min_extrude_temp);
 
+    // 4a. Velocity extrusion: ratio x path speed during feed / arc moves of
+    // a running program, delayed by the shapers' time alignment
+    double ve_now = 0.0, ve_delayed;
+    {
+        int gate = machine_enabled && program_running && !homing && (motion_type == 2 || motion_type == 3);
+        int n;
+        if (gate) ve_now = ve_ratio * path_vel;
+        if (ve_now > 500.0 || ve_now < -500.0) ve_now = 0.0;   /* nonsense: never */
+        ve_head = (ve_head + 1) % 512;
+        ve_hist[ve_head] = ve_now;
+        n = (fperiod > 0.0 && ve_delay > 0.0) ? (int)(ve_delay / fperiod + 0.5) : 0;
+        if (n > 510) n = 510;
+        ve_delayed = ve_hist[(ve_head - n + 512) % 512];
+    }
+
     // 4b. Cold-extrusion guard: the extruder is commanded to move while cold,
     // for min_extrude_time without a break (homing sets the position in
     // place: a one-period vel_cmd spike, not a move)
-    if (homing || fabs(vel_cmd) <= min_extrude_vel) {
+    if (homing || (fabs(vel_cmd) <= min_extrude_vel && fabs(ve_delayed) <= min_extrude_vel)) {
         moving_time = 0.0;
     } else {
         moving_time += fperiod;
@@ -151,7 +193,7 @@ FUNCTION(_) {
         }
     } else {
         cold_extrude = 0;
-        if (fabs(vel_cmd) <= min_extrude_vel) {
+        if (fabs(vel_cmd) <= min_extrude_vel && fabs(ve_delayed) <= min_extrude_vel) {
             cold_reported = 0; // armed again once the extruder stands still
         }
     }
@@ -177,8 +219,14 @@ FUNCTION(_) {
         }
         pos_cmd_out = flow_base_out + (pos_cmd_in - flow_base_in) * flow_factor;
 
+        // velocity extrusion on top (scaled by the flow like the joint's moves)
+        ve_vel = ve_delayed * flow_factor;
+        ve_total += ve_vel * fperiod;
+        ve_pos = ve_total;
+        pos_cmd_out += ve_total;
+
         // 4d. Pressure advance: ahead by K x the extruder's (scaled) speed
-        double v = fperiod > 0.0 ? (pos_cmd_in - pa_last_in) / fperiod * flow_factor : 0.0;
+        double v = (fperiod > 0.0 ? (pos_cmd_in - pa_last_in) / fperiod * flow_factor : 0.0) + ve_vel;
         double target = 0.0;
         int xy_moving = fabs(vel_x) + fabs(vel_y) > min_xy_vel;
         pa_last_in = pos_cmd_in;
@@ -199,7 +247,7 @@ FUNCTION(_) {
         if (pressure_advance <= 0.0 && fabs(pa_value) < 1e-9) pa_value = 0.0;
         pa_offset = pa_value;
         pos_cmd_out += pa_value;
-        pos_fb_out = flow_base_in + (pos_fb_in - pa_value - flow_base_out) / flow_factor;
+        pos_fb_out = flow_base_in + (pos_fb_in - pa_value - ve_total - flow_base_out) / flow_factor;
     }
 
     // 5. Heating Watchdog (Dead-Heater Detection)
