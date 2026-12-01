@@ -34,9 +34,15 @@ aborting blend arc") - with the extruder as A every printing move came
 out as a string of small stops. Printing moves are therefore pure X / Y /
 Z moves: the uploaded file sets the extrusion per mm of path with
 \\fBM67 E0 Q\\fR<mm/mm> (\\fBve-ratio\\fR, motion.analog-out-00) and this
-component moves the extruder at \\fBve-ratio\\fR × \\fBpath-vel\\fR
-(motion.current-vel) × the flow, on top of the A joint (which keeps the
-retracts). Only during feed / arc moves (\\fBmotion-type\\fR 2 / 3: never a
+component moves the extruder at \\fBve-ratio\\fR × the tool's real speed ×
+the flow, on top of the A joint (which keeps the retracts). The speed is
+measured from the commanded position (\\fBpos-x\\fR / \\fBpos-y\\fR /
+\\fBpos-z\\fR, axis.L.pos-cmd: distance per period), not taken from
+motion.current-vel: in a parabolic corner blend LinuxCNC reports the SUM
+of both segments' speeds there (tp.c), far above the real one at a corner
+(+41 % at 90 degrees, most at an infill turnaround) - corners and seams
+blobbed, top layers came out over-extruded. Measured, extrusion is the
+ratio × the distance really travelled, blends and cut corners included. Only during feed / arc moves (\\fBmotion-type\\fR 2 / 3: never a
 rapid, a probe move or a jog), while a program runs
 (\\fBprogram-running\\fR) and the machine is on, not while homing. Delayed by
 \\fBve-delay\\fR (the input shapers' time alignment, s) so it stays in step
@@ -79,7 +85,9 @@ pin in float pressure_advance = 0.0 "Pressure advance: mm of extra extruder posi
 pin in float vel_x "Pressure advance: the X joint's vel-cmd (PA only while X / Y move)";
 pin in float vel_y "Pressure advance: the Y joint's vel-cmd";
 pin in float ve_ratio "Velocity extrusion: mm of filament per mm of path (motion.analog-out-00, M67 E0 Q)";
-pin in float path_vel "Velocity extrusion: the planner's path speed (motion.current-vel, mm/s)";
+pin in float pos_x "Velocity extrusion: commanded X (axis.x.pos-cmd); the tool speed is measured from X / Y / Z";
+pin in float pos_y "Velocity extrusion: commanded Y (axis.y.pos-cmd)";
+pin in float pos_z "Velocity extrusion: commanded Z (axis.z.pos-cmd)";
 pin in s32 motion_type "Velocity extrusion: motion.motion-type (2 feed, 3 arc: the only ones that extrude)";
 pin in bit program_running "Velocity extrusion: a program runs (halui.program.is-running)";
 pin in float ve_delay = 0.0 "Velocity extrusion: delay (s) - the input shapers' time alignment";
@@ -106,6 +114,7 @@ pin out float pos_cmd_out "Flow: the scaled position for the stepgen";
 pin out float pos_fb_out "Flow: the feedback scaled back for the joint's motor-pos-fb";
 pin out float pa_offset "Pressure advance: the extra position applied now (mm)";
 pin out float ve_vel "Velocity extrusion: the extruder speed it adds now (mm/s)";
+pin out float path_vel "Velocity extrusion: the tool's measured speed (mm/s)";
 pin out float ve_pos "Velocity extrusion: the extruder position it added so far (mm)";
 
 // Safety Faults (Wire these to an OR2 gate, then to E-stop)
@@ -126,6 +135,10 @@ variable double pa_value = 0.0;
 variable double ve_hist[512];
 variable int ve_head = 0;
 variable double ve_total = 0.0;
+variable double last_x = 0.0;
+variable double last_y = 0.0;
+variable double last_z = 0.0;
+variable int have_last = 0;
 
 license "GPL";
 
@@ -166,7 +179,12 @@ FUNCTION(_) {
     {
         int gate = machine_enabled && program_running && !homing && (motion_type == 2 || motion_type == 3);
         int n;
-        if (gate) ve_now = ve_ratio * path_vel;
+        double dx = pos_x - last_x, dy = pos_y - last_y, dz = pos_z - last_z;
+        double speed = (have_last && fperiod > 0.0) ? sqrt(dx * dx + dy * dy + dz * dz) / fperiod : 0.0;
+        if (speed > 2000.0) speed = 0.0;   /* a jump (homing sets the position), not a move */
+        last_x = pos_x; last_y = pos_y; last_z = pos_z; have_last = 1;
+        path_vel = speed;
+        if (gate) ve_now = ve_ratio * speed;
         if (ve_now > 500.0 || ve_now < -500.0) ve_now = 0.0;   /* nonsense: never */
         ve_head = (ve_head + 1) % 512;
         ve_hist[ve_head] = ve_now;

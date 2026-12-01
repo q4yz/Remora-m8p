@@ -4,6 +4,9 @@
  * motor-pos-cmd - motor-pos-fb (the component's pos-fb-out). */
 #include <math.h>
 #include <stdio.h>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 #define RTAPI_MSG_ERR 1
 static void rtapi_print_msg(int level, const char *fmt, ...) { (void)level; (void)fmt; }
@@ -20,7 +23,8 @@ static int heatsink_fan, temp_ready, cold_extrude, fault_range, fault_watchdog;
 static double timer, saved_temp, moving_time, flow_base_in, flow_base_out, flow_factor = 1.0, pa_last_in, pa_value;
 static int cold_reported, flow_started;
 static double ve_ratio, path_vel, ve_delay, ve_vel, ve_pos, ve_hist[512], ve_total;
-static int motion_type, program_running, ve_head;
+static double pos_x, pos_y, pos_z, last_x, last_y, last_z;
+static int motion_type, program_running, ve_head, have_last;
 static const double fperiod = 0.001;
 
 static void step(void) {
@@ -76,11 +80,13 @@ static void ve_reset(void) {
     pressure_advance = 0; vel_x = 0; vel_y = 0; vel_cmd = 0; machine_enabled = 1; program_running = 1;
     ve_delay = 0; current_temp = 210; cold_extrude = 0; moving_time = 0;
     ve_ratio = 0; path_vel = 0; motion_type = 0;
+    pos_x = pos_y = pos_z = 0; have_last = 0;
 }
 
 static double ve_run(double q, double path_v, int type, double seconds) {
-    ve_ratio = q; path_vel = path_v; motion_type = type;
+    ve_ratio = q; motion_type = type;
     for (int i = 0; i < (int)(seconds / fperiod + 0.5); i++) {
+        pos_x += path_v * fperiod;              /* the tool moves along X */
         step();
         pos_fb_in = pos_cmd_out;                /* the stepgen follows */
     }
@@ -111,12 +117,32 @@ int main(void) {
     ve_run(0.04, 100.0, 2, 0.2);
     check(cold_extrude, "the cold-extrusion guard sees velocity extrusion");
 
+    /* a corner blend: LinuxCNC reports the sum of both segments' speeds
+     * there; measured from the position, extrusion = ratio x real distance */
+    ve_reset();
+    ve_ratio = 0.04; motion_type = 2;
+    step();
+    double dist = 0;
+    for (int i = 0; i < 200; i++) {              /* a rounded 90 degree turn, 100 mm/s */
+        double a = (M_PI / 2) * (i + 1) / 200.0, a0 = (M_PI / 2) * i / 200.0;
+        double r = 10.0;
+        double nx = r * sin(a), ny = r - r * cos(a);
+        dist += hypot(nx - (r * sin(a0)), ny - (r - r * cos(a0)));
+        pos_x = nx; pos_y = ny;
+        step(); pos_fb_in = pos_cmd_out;
+    }
+    printf("  corner: %.3f mm travelled -> %.4f mm filament (ratio x distance %.4f)\n", dist, ve_total, 0.04 * dist);
+    check(fabs(ve_total - 0.04 * dist) < 1e-6, "in a corner blend: ratio x the distance really travelled");
+    pos_x += 500; step();
+    check(path_vel == 0.0, "a position jump (homing) is no move");
+
     /* delayed by the shapers' time alignment */
     ve_reset(); ve_delay = 0.006;
-    ve_ratio = 0.05; path_vel = 100; motion_type = 2;
-    step(); step(); step();
+    ve_ratio = 0.05; motion_type = 2;
+    step();                                    /* the first position */
+    pos_x += 0.1; step(); pos_x += 0.1; step();
     check(ve_vel == 0.0, "delayed: nothing in the first ms");
-    for (int i = 0; i < 10; i++) step();
+    for (int i = 0; i < 10; i++) { pos_x += 0.1; step(); }
     check(fabs(ve_vel - 5.0) < 1e-9, "then the rate, 6 ms later");
 
     /* a step of the ratio at speed: pressure advance stays smooth */
@@ -124,7 +150,7 @@ int main(void) {
     ve_run(0.03, 200.0, 2, 0.5);
     double pa_before = pa_offset, biggest = 0, last = pa_offset;
     ve_ratio = 0.06;
-    for (int i = 0; i < 100; i++) { step(); pos_fb_in = pos_cmd_out; if (fabs(pa_offset - last) > biggest) biggest = fabs(pa_offset - last); last = pa_offset; }
+    for (int i = 0; i < 100; i++) { pos_x += 0.2; step(); pos_fb_in = pos_cmd_out; if (fabs(pa_offset - last) > biggest) biggest = fabs(pa_offset - last); last = pa_offset; }
     check(pa_offset > pa_before && biggest < 0.01, "a step of Q moves the PA offset smoothly (no one-cycle kick)");
     ve_reset();
 
