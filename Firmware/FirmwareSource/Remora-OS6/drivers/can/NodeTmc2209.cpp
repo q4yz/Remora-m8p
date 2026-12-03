@@ -11,6 +11,7 @@
 #define REG_IOIN                0x06
 #define REG_IHOLD_IRUN          0x10
 #define REG_TPOWERDOWN          0x11
+#define REG_TPWMTHRS            0x13
 #define REG_TCOOLTHRS           0x14
 #define REG_SGTHRS              0x40
 #define REG_CHOPCONF            0x6C
@@ -70,7 +71,7 @@ const char* tmcStatusText(uint8_t status)
 
 
 void NodeTmc2209::setup(uint8_t pin, uint8_t address, uint16_t rsense, uint16_t current, uint16_t microsteps,
-                        bool stealth, uint8_t stall)
+                        bool stealth, uint8_t stall, uint32_t tpwmthrs)
 {
     this->pin = pin;
     this->address = address;
@@ -109,6 +110,7 @@ void NodeTmc2209::setup(uint8_t pin, uint8_t address, uint16_t rsense, uint16_t 
     this->regAddr[i] = REG_CHOPCONF;   this->regValue[i++] = chopconf;
     this->regAddr[i] = REG_IHOLD_IRUN; this->regValue[i++] = (cs / 2) | (cs << 8) | (10u << 16);   // hold: half, iholddelay 10
     this->regAddr[i] = REG_TPOWERDOWN; this->regValue[i++] = 128;                   // ~2 s to the hold current
+    this->regAddr[i] = REG_TPWMTHRS;   this->regValue[i++] = tpwmthrs & 0xFFFFFu;   // 0: StealthChop always; >0: SpreadCycle when TSTEP < TPWMTHRS
     this->regAddr[i] = REG_PWMCONF;    this->regValue[i++] = 0xC80D0E24;            // StealthChop, autoscale and autograd
     this->regAddr[i] = REG_TCOOLTHRS;  this->regValue[i++] = stall ? 0xFFFFF : 0;   // StallGuard to DIAG at all speeds
     this->regAddr[i] = REG_SGTHRS;     this->regValue[i++] = stall;

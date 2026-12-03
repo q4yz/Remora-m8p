@@ -32,7 +32,7 @@
 #define TMC_STATUS_WRITE_FAILED 3           // replies, but the writes did not arrive (IFCNT)
 
 // the registers written by a configuration
-#define TMC_CONFIG_REGS         8
+#define TMC_CONFIG_REGS         9
 
 class NodeTmc2209
 {
@@ -79,9 +79,10 @@ class NodeTmc2209
 
     public:
 
-        // rsense in mOhm, current in mA (RMS), microsteps 1 ... 256, stall: SGTHRS, 0 off
+        // rsense in mOhm, current in mA (RMS), microsteps 1 ... 256, stall: SGTHRS, 0 off,
+        // tpwmthrs: TPWMTHRS (0 = StealthChop at all speeds; >0 switches to SpreadCycle when TSTEP < tpwmthrs)
         void setup(uint8_t pin, uint8_t address, uint16_t rsense, uint16_t current, uint16_t microsteps,
-                   bool stealth, uint8_t stall);
+                   bool stealth, uint8_t stall, uint32_t tpwmthrs = 0);
         void start(void);                   // pin set up by the caller, configure now
         void stop(void);                    // the interrupt no longer uses the pin
         bool busy(void) const;              // a transfer is running: tick() must be called

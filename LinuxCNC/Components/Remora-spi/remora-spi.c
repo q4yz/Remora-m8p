@@ -1102,7 +1102,7 @@ void update_freq(void *arg, long period)
 			}
 			else
 			{
-				deadband = 1 / data->pos_scale[i];
+				deadband = 1 / fabs(data->pos_scale[i]);
 			}	
 
 			// read the command and feedback
@@ -1173,7 +1173,7 @@ void update_freq(void *arg, long period)
 		}
 		
 		// test for disabled stepgen
-		if (*data->stepperEnable == 0) {
+		if (*(data->stepperEnable[i]) == 0) {
 			// set velocity to zero
 			new_vel = 0; 
 		}

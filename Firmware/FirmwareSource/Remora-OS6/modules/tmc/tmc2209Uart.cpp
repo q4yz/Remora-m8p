@@ -58,6 +58,7 @@ void createTMC2209()
     int microsteps = module["Microsteps"] | 16;
     bool stealth = !strcmp(module["Stealth chop"] | "off", "on");
     int stall = module["Stall sensitivity"] | 0;
+    int tpwmthrs = module["TPWMTHRS"] | 0;
     uint8_t pin;
     char name[6];
 
@@ -76,10 +77,10 @@ void createTMC2209()
     int mstep = 0;
     while (mstep < 8 && (1 << mstep) < microsteps) mstep++;
     if ((1 << mstep) != microsteps || address < 0 || address > 3 || current < 10 || current > TMC_CURRENT_MAX ||
-        !(rsense > 0.0f) || rsense > 1.0f || stall < 0 || stall > 255)
+        !(rsense > 0.0f) || rsense > 1.0f || stall < 0 || stall > 255 || tpwmthrs < 0 || tpwmthrs > 0xFFFFF)
     {
         printf("TMC2209 %s: Microsteps a power of 2 (1 ... 256), Address 0 ... 3, Current 10 ... %d mA, "
-               "RSense 0 ... 1 Ohm, Stall sensitivity 0 ... 255: not configured\n",
+               "RSense 0 ... 1 Ohm, Stall sensitivity 0 ... 255, TPWMTHRS 0 ... 1048575: not configured\n",
                canPinName(pin, name), TMC_CURRENT_MAX);
         return;
     }
@@ -89,7 +90,7 @@ void createTMC2209()
 
     int i = driverCount;
     drivers[i].setup(pin, (uint8_t)address, (uint16_t)(rsense * 1000.0f + 0.5f), (uint16_t)current,
-                     (uint16_t)microsteps, stealth, (uint8_t)stall);
+                     (uint16_t)microsteps, stealth, (uint8_t)stall, (uint32_t)tpwmthrs);
     drivers[i].start();
     snprintf(names[i], sizeof(names[i]), "%s", comment);
     microstepsOf[i] = (uint16_t)microsteps;
@@ -98,9 +99,9 @@ void createTMC2209()
     if (!timerReady) timerReady = tickTimerStart(HUB_TMC_TICK_HZ, tmcTick);
     driverCount = (uint8_t)(i + 1);         // last: the tick interrupt uses it from now on
 
-    printf("TMC2209 %s: address %d, %d mA, %d microsteps, %s, RSense %.3f Ohm, configured from the main loop\n",
+    printf("TMC2209 %s: address %d, %d mA, %d microsteps, %s (TPWMTHRS %d), RSense %.3f Ohm, configured from the main loop\n",
            canPinName(pin, name), address, current, microsteps, stealth ? "StealthChop" : "SpreadCycle",
-           (double)rsense);
+           tpwmthrs, (double)rsense);
 }
 
 
