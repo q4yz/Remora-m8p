@@ -24,7 +24,7 @@ static double timer, saved_temp, moving_time, flow_base_in, flow_base_out, flow_
 static int cold_reported, flow_started;
 static double ve_ratio, path_vel, ve_delay, ve_vel, ve_pos, ve_hist[512], ve_total;
 static double pos_x, pos_y, pos_z, last_x, last_y, last_z;
-static int motion_type, program_running, ve_head, have_last;
+static int motion_type, program_running, ve_head, have_last, xy_hist[512];
 static const double fperiod = 0.001;
 
 static void step(void) {

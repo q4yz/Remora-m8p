@@ -133,6 +133,7 @@ variable int flow_started = 0;
 variable double pa_last_in = 0.0;
 variable double pa_value = 0.0;
 variable double ve_hist[512];
+variable int xy_hist[512];
 variable int ve_head = 0;
 variable double ve_total = 0.0;
 variable double last_x = 0.0;
@@ -176,6 +177,7 @@ FUNCTION(_) {
     // 4a. Velocity extrusion: ratio x path speed during feed / arc moves of
     // a running program, delayed by the shapers' time alignment
     double ve_now = 0.0, ve_delayed;
+    int xy_moving_delayed;
     {
         int gate = machine_enabled && program_running && !homing && (motion_type == 2 || motion_type == 3);
         int n;
@@ -188,9 +190,11 @@ FUNCTION(_) {
         if (ve_now > 500.0 || ve_now < -500.0) ve_now = 0.0;   /* nonsense: never */
         ve_head = (ve_head + 1) % 512;
         ve_hist[ve_head] = ve_now;
+        xy_hist[ve_head] = (fabs(vel_x) + fabs(vel_y) > min_xy_vel) ? 1 : 0;
         n = (fperiod > 0.0 && ve_delay > 0.0) ? (int)(ve_delay / fperiod + 0.5) : 0;
         if (n > 510) n = 510;
         ve_delayed = ve_hist[(ve_head - n + 512) % 512];
+        xy_moving_delayed = xy_hist[(ve_head - n + 512) % 512];
     }
 
     // 4b. Cold-extrusion guard: the extruder is commanded to move while cold,
@@ -246,7 +250,7 @@ FUNCTION(_) {
         // 4d. Pressure advance: ahead by K x the extruder's (scaled) speed
         double v = (fperiod > 0.0 ? (pos_cmd_in - pa_last_in) / fperiod * flow_factor : 0.0) + ve_vel;
         double target = 0.0;
-        int xy_moving = fabs(vel_x) + fabs(vel_y) > min_xy_vel;
+        int xy_moving = xy_moving_delayed;
         pa_last_in = pos_cmd_in;
         if (pressure_advance > 0.0 && !homing && xy_moving && v > 0.0 && v < 500.0) {
             target = pressure_advance * v;
