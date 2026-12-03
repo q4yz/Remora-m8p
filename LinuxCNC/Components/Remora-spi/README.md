@@ -26,7 +26,7 @@ sudo halcompile --install remora-spi.c
 
 | Parameter | Drivers | Default | |
 |---|---|---|---|
-| `PRU_base_freq` | all | 40000 | base thread frequency of the firmware |
+| `PRU_base_freq` | all | 40000 | the step rate limit per joint (steps/s): the driver sends the firmware its frequencies in Hz and clamps them to this. With the firmware's base thread making the steps ("Step Generator": "Base Thread") it must be the base thread frequency; with the step timer ("Interrupt", the default where the board has one) it may be higher, up to 100000, while the base thread runs slower (the LinuxCNC_UI `[mcu] step_rate` key) |
 | `SPI_clk_div` | bcm2835 | 16 | SPI clock divider (power of 2) |
 | `SPI_num`, `CS_num` | rp1 | 0, 0 | SPI controller and chip select |
 | `SPI_freq` | rp1, generic | 20 MHz (rp1), 8 MHz (generic) | SPI clock in Hz |
