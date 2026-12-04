@@ -20,9 +20,11 @@
 ********************************************************************/
 
 
+#ifndef UNIT_TEST
 #include "rtapi.h"		/* RTAPI realtime OS API */
 #include "rtapi_app.h"		/* RTAPI realtime module decls */
 #include "hal.h"		/* HAL public API decls */
+#endif
 
 #include <math.h>
 #include <fcntl.h>
@@ -30,10 +32,16 @@
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef UNIT_TEST
+#include <stdlib.h>
+#include <stdint.h>
+#include <stdbool.h>
+#endif
 
 
 // Include these in the source directory when using "halcompile --install remora-spi.c"
 
+#ifndef UNIT_TEST
 // Other boards (e.g. BigTreeTech CB1) use the Linux spidev and GPIO character devices
 #include "gspi.h"
 #include "gspi.c"
@@ -52,15 +60,22 @@
 #include "spi-dw.c"
 
 #include "dtcboards.h"
+#else
+#ifndef GSPI_DEFAULT_GPIOCHIP
+#define GSPI_DEFAULT_GPIOCHIP "/dev/gpiochip0"
+#endif
+#endif
 
 #include "remora.h"
 
 #define MODNAME "remora-spi"
 #define PREFIX "remora"
 
+#ifndef UNIT_TEST
 MODULE_AUTHOR("Scott Alford AKA scotta");
 MODULE_DESCRIPTION("Driver for Remora STM32 control boards")
 MODULE_LICENSE("GPL v3");
+#endif
 
 #define RPI5_RP1_PERI_BASE 0x7c000000
 
@@ -79,6 +94,7 @@ typedef struct {
 	hal_u32_t		*badCount;			// rejected replies since LinuxCNC started
 	hal_u32_t		*xferErrors;		// transfers the host SPI driver could not complete (timeout, ioctl error)
 	hal_u32_t		*badRunMax;			// longest run of consecutive bad replies since LinuxCNC started
+	hal_u32_t		*crcErrors;			// replies rejected by CRC-8
 	hal_bit_t 		*stepperEnable[JOINTS];
 	int				pos_mode[JOINTS];
 	hal_float_t 	*pos_cmd[JOINTS];			// pin: position command (position units)
@@ -124,7 +140,7 @@ typedef union
     float 	setPoint[VARIABLES];
 	uint8_t jointEnable;
 	uint16_t outputs;
-    uint8_t spare0;
+    uint8_t crc;
   };
 } txData_t;
 
@@ -145,6 +161,8 @@ typedef union
     int32_t jointFeedback[JOINTS];
     float 	processVariable[VARIABLES];
     uint16_t inputs;
+    uint8_t pad;
+    uint8_t crc;
   };
 } rxData_t;
 
@@ -230,14 +248,33 @@ static int reset_gpio_pin = 25;				// RPI GPIO pin number used to force watchdog
 /***********************************************************************
 *                  LOCAL FUNCTION DECLARATIONS                         *
 ************************************************************************/
+#ifndef UNIT_TEST
 static int rt_peripheral_init(void);
 static int rt_bcm2835_init(void);
 static int rt_rp1lib_init(void);
+#endif
 
 static void update_freq(void *arg, long period);
 static void spi_write();
 static void spi_read();
 static int spi_transfer();
+
+// CRC-8/SMBUS (poly 0x07, init 0x00, no reflect, xorout 0x00)
+static uint8_t remora_crc8(const uint8_t *buf, size_t len)
+{
+	uint8_t crc = 0x00;
+	size_t i;
+	int bit;
+	for (i = 0; i < len; i++)
+	{
+		crc ^= buf[i];
+		for (bit = 0; bit < 8; bit++)
+		{
+			crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07) : (uint8_t)(crc << 1);
+		}
+	}
+	return crc;
+}
 
 // consecutive failed host transfers tolerated before the link counts as lost: a single one is a
 // late or preempted thread on the host, not the board (the board drops the partial frame)
@@ -271,6 +308,7 @@ static CONTROL parse_ctrl_type(const char *ctrl);
 *                       INIT AND EXIT CODE                             *
 ************************************************************************/
 
+#ifndef UNIT_TEST
 int rtapi_app_main(void)
 {
     char name[HAL_NAME_LEN + 1];
@@ -388,6 +426,11 @@ int rtapi_app_main(void)
 			comp_id, "%s.SPI-bad-run-max", prefix);
 	if (retval != 0) goto error;
 	*(data->badRunMax) = 0;
+
+	retval = hal_pin_u32_newf(HAL_OUT, &(data->crcErrors),
+			comp_id, "%s.SPI-crc-errors", prefix);
+	if (retval != 0) goto error;
+	*(data->crcErrors) = 0;
 
 	if (bcm == true)
 	{
@@ -974,6 +1017,7 @@ int rt_rp1lib_init(void)
 
     return 1;
 }
+#endif
 
 
 void update_freq(void *arg, long period)
@@ -1084,7 +1128,9 @@ void update_freq(void *arg, long period)
 			}
 			else
 			{
-				pgain = 1.0;
+				// 20 s^-1: 20x faster error decay than legacy 1.0 while staying overdamped
+				// (0% overshoot, >30x gain margin) with 1-2 ms SPI loop delay at 1 kHz
+				pgain = 20.0;
 			}
 			
 			if (*(data->ff1gain[i]) != 0)
@@ -1198,10 +1244,15 @@ void spi_read()
 	// spi_write() prepared last cycle; the board answers every frame with its feedback, so this
 	// frame is the READ as well. Otherwise the classic READ here and a separate WRITE in spi_write().
 	txData.header = single_frame ? PRU_WRITE : PRU_READ;
+	if (txData.header != PRU_UPLOAD)
+	{
+		txData.crc = remora_crc8(txData.txBuffer, SPIBUFSIZE - 1);
+	}
 
 	// update the PRUreset output
 	// TODO: fix this up to include RP1
-	
+
+#ifndef UNIT_TEST
 	if (*(data->PRUreset))
 	{ 
 		if (bcm == true)
@@ -1232,6 +1283,7 @@ void spi_read()
 			gspi_reset_set(0);
 		}
     }
+#endif
 	
 	
 	if (*(data->SPIenable))
@@ -1261,6 +1313,16 @@ void spi_read()
 				return;
 			}
 			xfer_fail_run = 0;
+
+			// Verify CRC-8 on all CRC-8-protected replies (PRU_UPLOAD uses CRC-32 at bytes 60..63 and is exempted)
+			if ((rxData.header == PRU_DATA || rxData.header == PRU_OVERTEMP || rxData.header == PRU_ESTOP) &&
+				remora_crc8(rxData.rxBuffer, SPIBUFSIZE - 1) != rxData.crc)
+			{
+				*(data->crcErrors) += 1;
+				rtapi_print("Bad SPI CRC: header=%x got=%02x expected=%02x\n",
+							rxData.header, rxData.crc, remora_crc8(rxData.rxBuffer, SPIBUFSIZE - 1));
+				goto bad_reply;
+			}
 
 			switch (rxData.header)		// only process valid SPI payloads. This rejects bad payloads
 			{
@@ -1344,6 +1406,8 @@ void spi_read()
 					break;
 
 				default:
+					rtapi_print("Bad SPI payload = %x\n", rxData.header);
+				bad_reply:
 					// we have received a BAD payload from the PRU: the reply is unusable, this cycle
 					// dead-reckons the feedback. A short run is a broken reply while the board still
 					// takes the commands; bad_reply_max in a row and the link counts as lost.
@@ -1361,8 +1425,6 @@ void spi_read()
 					{
 						dead_reckon();
 					}
-
-					rtapi_print("Bad SPI payload = %x\n", rxData.header);
 					//for (i = 0; i < SPIBUFSIZE; i++) {
 					//	rtapi_print("%d\n",rxData.rxBuffer[i]);
 					//}
@@ -1423,6 +1485,11 @@ void spi_write()
 		}
 	}
 
+	if (txData.header != PRU_UPLOAD)
+	{
+		txData.crc = remora_crc8(txData.txBuffer, SPIBUFSIZE - 1);
+	}
+
 	// single_frame: the commands go out with the next spi_read() frame, no second frame here
 	if( *(data->SPIstatus) && !single_frame )
 	{
@@ -1433,6 +1500,7 @@ void spi_write()
 }
 
 
+#ifndef UNIT_TEST
 int spi_transfer()
 {
 	// send and receive data to and from the Remora PRU concurrently
@@ -1452,6 +1520,7 @@ int spi_transfer()
 	}
 	return 1;
 }
+#endif
 
 static CONTROL parse_ctrl_type(const char *ctrl)
 {

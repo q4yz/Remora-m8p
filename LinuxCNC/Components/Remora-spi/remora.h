@@ -15,6 +15,7 @@
 #define PRU_WRITE         	0x77726974  // "writ" SPI payload
 #define PRU_ESTOP           0x65737470  // "estp" SPI payload
 #define PRU_OVERTEMP        0x6f746d70  // "otmp" SPI payload: MCU over temperature shutdown, latched until the board resets
+#define PRU_UPLOAD          0x75706c64  // "upld" SPI payload: SD upload (uses CRC-32 at bytes 60..63)
 
 #define STEPBIT				22			// bit location in DDS accum
 #define STEP_MASK			(1L<<STEPBIT)

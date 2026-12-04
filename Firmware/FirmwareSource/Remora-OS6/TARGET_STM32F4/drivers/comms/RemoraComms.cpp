@@ -155,7 +155,8 @@ void RemoraComms::init()
 
 void RemoraComms::startTransfer()
 {
-    HAL_SPI_TransmitReceive_DMA(&this->spiHandle, (uint8_t *)this->ptrTxData->txBuffer, (uint8_t *)this->spiRxBuffer.rxBuffer, SPI_BUFF_SIZE);
+    RemoraLink::prepareTxFrame(this->ptrTxData, &this->spiTxBuffer);
+    HAL_SPI_TransmitReceive_DMA(&this->spiHandle, (uint8_t *)this->spiTxBuffer.txBuffer, (uint8_t *)this->spiRxBuffer.rxBuffer, SPI_BUFF_SIZE);
 
     // HAL enables the stream interrupts for its callbacks: not used, and the SD card's driver may have
     // left the shared stream's NVIC line on with its own handler
@@ -231,6 +232,9 @@ void RemoraComms::rearm()
 {
     streamOff(&this->hdma_spi_rx);
     streamOff(&this->hdma_spi_tx);
+
+    // snapshot ptrTxData with byte-63 CRC-8 while TX DMA is stopped
+    RemoraLink::prepareTxFrame(this->ptrTxData, &this->spiTxBuffer);
 
     // the only way to empty the data register and the bit counter: reset the peripheral
     this->spiReset();

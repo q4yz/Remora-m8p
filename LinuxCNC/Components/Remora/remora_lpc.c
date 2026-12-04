@@ -33,9 +33,9 @@
 
 // Using BCM2835 driver library by Mike McCauley, why reinvent the wheel!
 // http://www.airspayce.com/mikem/bcm2835/index.html
-// Include these in the source directory when using "halcompile --install remora_lpc.c"
-#include "bcm2835.h"
-#include "bcm2835.c"
+// Shared with ../Remora-spi/ to avoid duplicating the vendored bcm2835 library
+#include "../Remora-spi/bcm2835.h"
+#include "../Remora-spi/bcm2835.c"
 
 #include "remora.h"
 

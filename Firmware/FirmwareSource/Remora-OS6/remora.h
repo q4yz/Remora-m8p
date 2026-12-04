@@ -22,7 +22,7 @@ typedef union __attribute__((aligned(4)))
     float setPoint[VARIABLES];		  // Servo thread commands ?? - temperature SP, PWM etc
     uint8_t jointEnable;
     uint16_t outputs;
-    uint8_t spare0;
+    uint8_t crc;
   };
 } rxData_t;
 
@@ -42,6 +42,8 @@ typedef union __attribute__((aligned(4)))
     int32_t jointFeedback[JOINTS];	  // Base thread feedback ??
     float processVariable[VARIABLES];		     // Servo thread feedback ??
 	uint16_t inputs;
+    uint8_t spare0;
+    uint8_t crc;
   };
 } txData_t;
 
