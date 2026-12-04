@@ -27,6 +27,9 @@ class HardwarePWM : public Module
 
         bool variablePeriod;
         float safeDuty;                     // pulse width (%) while LinuxCNC is disconnected
+        volatile float *ptrTempPV;          // optional paired thermistor PV[i] for on-MCU thermal cutoff
+        float minTemp;
+        float maxTemp;
 
 	public:
 
@@ -34,6 +37,7 @@ class HardwarePWM : public Module
         HardwarePWM(volatile float&, volatile float&, int, std::string);	
 
         void setSafeDuty(float);
+        void setTempLimit(volatile float*, float, float);
 
 		virtual void update(void);          // Module default interface
 		virtual void slowUpdate(void);      // Module default interface
