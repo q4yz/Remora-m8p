@@ -13,6 +13,7 @@
 
     STM32G0: TIM3 at 64 MHz. STM32F4: TIM2 at 90 MHz (APB1 x 2): a 16 bit
     period is 728 us, more than twice the longest step (TIMER_MAX_STEP).
+    STM32H7: TIM24 at 200 MHz prescaled to 50 MHz (STEP_TIMER_PSC), 1.3 ms.
 
     The elapsed time handed to the scheduler is the difference of two
     compare values, i.e. of two absolute counter readings, so it is
@@ -26,6 +27,10 @@
 ************************************************************************/
 
 #ifdef REMORA_HAS_STEP_TIMER
+
+#ifndef STEP_TIMER_PSC
+#define STEP_TIMER_PSC      0               // family.h may prescale a fast timer clock (STM32H7: 200 MHz / 4)
+#endif
 
 #define TIMER_MARGIN        64              // ticks: the next compare at least 1 us after this interrupt
 #define TIMER_MAX_STEP      0x7FFF          // ticks: compare targets ahead by less than half the counter
@@ -98,7 +103,7 @@ bool stepTimerStart(StepScheduler* scheduler)
     if (idle > TIMER_MAX_STEP) idle = TIMER_MAX_STEP;
 
     STEP_TIMER->CR1 = 0;                          // up counting, free running
-    STEP_TIMER->PSC = 0;
+    STEP_TIMER->PSC = STEP_TIMER_PSC;
     STEP_TIMER->ARR = 0xFFFF;
     STEP_TIMER->CCMR1 = 0;                        // channel 1 output compare, frozen: no pin, only the flag
     STEP_TIMER->CCER = 0;

@@ -786,7 +786,11 @@ void debugLinkReport(int state)
     if (baseThread && servoThread)
     {
         // average in 0.1 us since the last report: a base run is a few us, a 40 kHz period 25 us
+#ifdef THREAD_TICKS_PER_US
+        uint32_t tpu = THREAD_TICKS_PER_US();
+#else
         uint32_t tpu = SystemCoreClock / 1000000;
+#endif
         uint32_t bAvg = baseThread->takeAverage() * 10 / tpu, sAvg = servoThread->takeAverage() * 10 / tpu;
         printf("[debug] load: base avg %lu.%lu max %lu/%lu us, %lu overruns; servo avg %lu.%lu max %lu/%lu us, %lu overruns\n",
                (unsigned long)(bAvg / 10), (unsigned long)(bAvg % 10),

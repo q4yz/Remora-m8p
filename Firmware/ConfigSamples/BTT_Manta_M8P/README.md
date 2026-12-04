@@ -10,7 +10,7 @@ Copy `BUILD/MANTA8/GCC_ARM-RELEASE/firmware.bin` to the root of the **MCU** micr
 SD card (the slot next to the MCU, not the CM4 card) together with `config.txt`,
 and press reset. The BTT bootloader flashes it and renames it to `FIRMWARE.CUR`.
 
-The M8P **V2.0** uses an STM32H723 and is a different board.
+The M8P **V2.0** uses an STM32H723 and is a different board: `BTT_Manta_M8P_V2`, target `MANTA8_V2`.
 
 ## Board facts used by the firmware
 
