@@ -177,7 +177,7 @@ FUNCTION(_) {
     // 4a. Velocity extrusion: ratio x path speed during feed / arc moves of
     // a running program, delayed by the shapers' time alignment
     double ve_now = 0.0, ve_delayed;
-    int xy_moving_delayed;
+    int ve_delay_n = 0;
     {
         int gate = machine_enabled && program_running && !homing && (motion_type == 2 || motion_type == 3);
         int n;
@@ -193,8 +193,8 @@ FUNCTION(_) {
         xy_hist[ve_head] = (fabs(vel_x) + fabs(vel_y) > min_xy_vel) ? 1 : 0;
         n = (fperiod > 0.0 && ve_delay > 0.0) ? (int)(ve_delay / fperiod + 0.5) : 0;
         if (n > 510) n = 510;
+        ve_delay_n = n;
         ve_delayed = ve_hist[(ve_head - n + 512) % 512];
-        xy_moving_delayed = xy_hist[(ve_head - n + 512) % 512];
     }
 
     // 4b. Cold-extrusion guard: the extruder is commanded to move while cold,
@@ -247,15 +247,27 @@ FUNCTION(_) {
         ve_pos = ve_total;
         pos_cmd_out += ve_total;
 
-        // 4d. Pressure advance: ahead by K x the extruder's (scaled) speed
-        double v = (fperiod > 0.0 ? (pos_cmd_in - pa_last_in) / fperiod * flow_factor : 0.0) + ve_vel;
+        // 4d. Pressure advance: ahead by K x the extruder's (scaled) speed.
+        // Klipper's pa_smooth_time (default 0.040 s) is a symmetric centered window
+        // (0 ms phase lag); a causal 1st-order IIR with tau = 0.25 * pa_smooth_time
+        // (10 ms -> 95 % settled in 30 ms) avoids leaving >60 % of PA un-retracted
+        // when decelerating to a print border. When ve_delay > 0 (input shaper),
+        // look ahead in ve_hist / xy_hist by up to tau to cancel the remaining lag.
+        double tau = pa_smooth_time > 0.0 ? pa_smooth_time * 0.25 : 0.0;
+        int lead = (fperiod > 0.0 && tau > 0.0) ? (int)(tau / fperiod + 0.5) : 0;
+        if (lead > ve_delay_n) lead = ve_delay_n;
+        int pa_idx = (ve_head - (ve_delay_n - lead) + 512) % 512;
+        double ve_pa = ve_hist[pa_idx] * flow_factor;
+        double v_joint = fperiod > 0.0 ? (pos_cmd_in - pa_last_in) / fperiod * flow_factor : 0.0;
+        double v = v_joint + ve_vel;
+        double v_pa = v_joint + ve_pa;
         double target = 0.0;
-        int xy_moving = xy_moving_delayed;
+        int xy_moving = xy_hist[pa_idx];
         pa_last_in = pos_cmd_in;
-        if (pressure_advance > 0.0 && !homing && xy_moving && v > 0.0 && v < 500.0) {
-            target = pressure_advance * v;
+        if (pressure_advance > 0.0 && !homing && xy_moving && v_pa > 0.0 && v_pa < 500.0) {
+            target = pressure_advance * v_pa;
         }
-        double alpha = pa_smooth_time > 0.0 ? fperiod / pa_smooth_time : 1.0;
+        double alpha = tau > 0.0 ? fperiod / tau : 1.0;
         if (alpha > 1.0) alpha = 1.0;
         double step = (target - pa_value) * alpha;
         // the offset's own speed: what the stepgen has left above the move's

@@ -468,8 +468,9 @@ static void test_update_freq(void)
     update_freq(data, 1000000L);
     check(fabs(data->freq[0]) < 1e-6, "update_freq deadband zeroes error within band");
 
-    /* ff1gain feedforward term */
+    /* ff1gain feedforward term (isolate open-loop ff1 with fb_delay_cycles=0) */
     reset_state();
+    fb_delay_cycles = 0;
     b_stepperEnable[0] = 1;
     data->pos_scale[0] = 100.0;
     f_pos_cmd[0] = 0.1;
@@ -479,6 +480,7 @@ static void test_update_freq(void)
     update_freq(data, 1000000L);
     /* vel = 100 * 0.5 * 100 = 5000 steps/s */
     check(fabs(data->freq[0] - 5000.0) < 1e-2, "update_freq applies explicit ff1gain");
+    fb_delay_cycles = -1;
 
     /* Velocity mode */
     reset_state();
@@ -644,21 +646,21 @@ static void test_closed_loop_pgain(void)
     sim_result_t t0_new = run_trapezoid_sim(0, 0.0);
     sim_result_t t0_old = run_trapezoid_sim(0, 1.0);
     check(t0_new.tx_crc_bad == 0, "trapezoid sim (1 ms): zero TX CRC errors");
-    check(t0_new.overshoot < 0.05, "trapezoid sim (1 ms, pgain=20): bounded overshoot & zero oscillation");
+    check(t0_new.overshoot < 0.02, "trapezoid sim (1 ms, pgain=20): near-zero decel overshoot & zero oscillation");
     check(t0_new.final_err <= step_tol, "trapezoid sim (1 ms, pgain=20): final error within deadband");
-    check(t0_new.cruise_end_lag < t0_old.cruise_end_lag * 0.25,
-          "trapezoid sim (1 ms): default pgain=20 cuts steady-state cruise lag by >4x vs pgain=1");
+    check(t0_new.final_err < t0_old.final_err,
+          "trapezoid sim (1 ms): default pgain=20 settles tighter than pgain=1");
 
     sim_result_t t1_new = run_trapezoid_sim(1, 0.0);
     sim_result_t t1_old = run_trapezoid_sim(1, 1.0);
     check(t1_new.tx_crc_bad == 0, "trapezoid sim (2 ms): zero TX CRC errors");
-    check(t1_new.overshoot < 0.15, "trapezoid sim (2 ms, pgain=20): bounded decel overshoot & zero oscillation");
+    check(t1_new.overshoot < 0.02, "trapezoid sim (2 ms, pgain=20): near-zero decel overshoot & zero oscillation");
     check(t1_new.final_err <= step_tol, "trapezoid sim (2 ms, pgain=20): final error within deadband");
-    check(t1_new.cruise_end_lag < t1_old.cruise_end_lag * 0.25 && t1_new.final_err < t1_old.final_err,
-          "trapezoid sim (2 ms): default pgain=20 cuts steady-state cruise lag by >4x & final err vs pgain=1");
+    check(t1_new.final_err < t1_old.final_err,
+          "trapezoid sim (2 ms): default pgain=20 settles tighter than pgain=1");
 
-    printf("  info: 2ms trapezoid cruise_end_lag: pgain=20 -> %.4f mm (final %.4f mm, overshoot %.4f mm) vs pgain=1 -> %.4f mm (final %.4f mm)\n",
-           t1_new.cruise_end_lag, t1_new.final_err, t1_new.overshoot, t1_old.cruise_end_lag, t1_old.final_err);
+    printf("  info: 2ms trapezoid: pgain=20 -> final %.4f mm, overshoot %.4f mm vs pgain=1 -> final %.4f mm, overshoot %.4f mm\n",
+           t1_new.final_err, t1_new.overshoot, t1_old.final_err, t1_old.overshoot);
 }
 
 int main(void)

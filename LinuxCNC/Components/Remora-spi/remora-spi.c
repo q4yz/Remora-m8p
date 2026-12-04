@@ -115,6 +115,9 @@ typedef struct {
 	float 			scale_recip[JOINTS];		// reciprocal value used for scaling
 	float			prev_cmd[JOINTS];
 	float			cmd_d[JOINTS];					// command derivative
+	double			cmd_hist[JOINTS][8];			// recent pos_cmd ring buffer for feedback-delay matching
+	uint8_t			cmd_hist_head[JOINTS];
+	uint8_t			cmd_hist_init[JOINTS];
 	hal_float_t 	*setPoint[VARIABLES];
 	hal_float_t 	*processVariable[VARIABLES];
 	hal_bit_t   	*outputs[DIGITAL_OUTPUTS];
@@ -239,6 +242,12 @@ RTAPI_MP_STRING(spi_cs_chip, "gpiochip of spi_cs_pin for the generic driver");
 // come back shifted or as zeros. Costs one servo period of command latency.
 int single_frame = 1;
 RTAPI_MP_INT(single_frame, "1 (default): one WRITE frame per servo period, its reply is the feedback; 0: separate READ and WRITE frames");
+
+// Feedback pipeline delay (servo periods) between pos_cmd and the matching jointFeedback reply.
+// single_frame=1 + MCU prepareTxFrame() snapshot in rearm() = 3 periods; single_frame=0 = 2 periods.
+// Matching error = cmd[k - delay] - fb[k] eliminates the L*v steady-state lead and decel overshoot.
+int fb_delay_cycles = -1;
+RTAPI_MP_INT(fb_delay_cycles, "servo periods of SPI feedback delay for error matching (-1 auto: 3 for single_frame=1, 2 for single_frame=0; 0 off)");
 
 static int reset_gpio_pin = 25;				// RPI GPIO pin number used to force watchdog reset of the PRU 
 
@@ -1154,9 +1163,24 @@ void update_freq(void *arg, long period)
 			// read the command and feedback
 			command = *(data->pos_cmd[i]);
 			feedback = *(data->pos_fb[i]);
-			
-			// calcuate the error
-			error = command - feedback;
+
+			// Match the reference command to the SPI feedback pipeline delay so the
+			// P term does not drive the motor L*v ahead of command and overshoot at
+			// deceleration / print borders.
+			{
+				int delay = fb_delay_cycles >= 0 ? fb_delay_cycles : (single_frame ? 3 : 2);
+				if (delay > 7) delay = 7;
+				if (!data->cmd_hist_init[i]) {
+					int k;
+					for (k = 0; k < 8; k++) data->cmd_hist[i][k] = data->prev_cmd[i];
+					data->cmd_hist_head[i] = 0;
+					data->cmd_hist_init[i] = 1;
+				}
+				data->cmd_hist_head[i] = (uint8_t)((data->cmd_hist_head[i] + 1) & 7);
+				data->cmd_hist[i][data->cmd_hist_head[i]] = command;
+				double ref = data->cmd_hist[i][(data->cmd_hist_head[i] - delay) & 7];
+				error = ref - feedback;
+			}
 			
 			// apply the deadband
 			if (error > deadband)
@@ -1221,7 +1245,8 @@ void update_freq(void *arg, long period)
 		// test for disabled stepgen
 		if (*(data->stepperEnable[i]) == 0) {
 			// set velocity to zero
-			new_vel = 0; 
+			new_vel = 0;
+			data->cmd_hist_init[i] = 0;
 		}
 		
 		data->freq[i] = new_vel;		// to be sent to the PRU
