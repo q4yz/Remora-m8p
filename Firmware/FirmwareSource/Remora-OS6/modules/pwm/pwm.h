@@ -22,6 +22,9 @@ class PWM : public Module
 		std::string 	portAndPin;
 		int 			pwmMax;
 		float 			safeDuty;		// duty (%) while LinuxCNC is disconnected
+		volatile float* ptrTempPV;		// optional paired thermistor PV[i] for on-MCU thermal cutoff
+		float 			minTemp;
+		float 			maxTemp;
 
 		SoftPWM* 		pwm;			// pointer to PWM object - output
 
@@ -32,6 +35,7 @@ class PWM : public Module
 		PWM(volatile float&, std::string, int);
 
 		void setSafeDuty(float);
+		void setTempLimit(volatile float*, float, float);
 
 		virtual void update(void);
 		virtual void slowUpdate(void);

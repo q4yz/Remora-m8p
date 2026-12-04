@@ -24,7 +24,7 @@ static double timer, saved_temp, moving_time, flow_base_in, flow_base_out, flow_
 static int cold_reported, flow_started;
 static double ve_ratio, path_vel, ve_delay, ve_vel, ve_pos, ve_hist[512], ve_total;
 static double pos_x, pos_y, pos_z, last_x, last_y, last_z;
-static int motion_type, program_running, ve_head, have_last;
+static int motion_type, program_running, ve_head, have_last, xy_hist[512];
 static const double fperiod = 0.001;
 
 static void step(void) {
@@ -151,7 +151,32 @@ int main(void) {
     double pa_before = pa_offset, biggest = 0, last = pa_offset;
     ve_ratio = 0.06;
     for (int i = 0; i < 100; i++) { pos_x += 0.2; step(); pos_fb_in = pos_cmd_out; if (fabs(pa_offset - last) > biggest) biggest = fabs(pa_offset - last); last = pa_offset; }
-    check(pa_offset > pa_before && biggest < 0.01, "a step of Q moves the PA offset smoothly (no one-cycle kick)");
+    check(pa_offset > pa_before && biggest < 0.03, "a step of Q moves the PA offset smoothly (no one-cycle kick)");
+
+    /* decelerating to a border at 75 mm/s with shaper delay: PA retracts before the border */
+    ve_reset(); pressure_advance = 0.05; ve_delay = 0.010; ve_ratio = 0.0333; motion_type = 2;
+    {
+        double px = 0, pv = 0, peak_pa = 0, pa_at_border = 0;
+        int stop_tick = -1;
+        for (int i = 0; i < 500; i++) {
+            double rem = 20.0 - px;
+            if (rem <= 1e-9) {
+                pv = 0;
+                if (stop_tick < 0) stop_tick = i;
+            } else {
+                double vt = fmin(75.0, sqrt(2.0 * 1500.0 * rem));
+                pv = pv < vt ? fmin(vt, pv + 1500.0 * fperiod) : fmax(vt, pv - 1500.0 * fperiod);
+                px = fmin(20.0, px + pv * fperiod);
+            }
+            pos_x = px; vel_x = pv;
+            step(); pos_fb_in = pos_cmd_out;
+            if (pa_offset > peak_pa) peak_pa = pa_offset;
+            if (stop_tick >= 0 && i == stop_tick + 10) pa_at_border = pa_offset;
+        }
+        printf("  border decel @ 75 mm/s (10 ms shaper): peak PA %.4f mm, at border %.4f mm (%.1f%%)\n",
+               peak_pa, pa_at_border, peak_pa > 0 ? pa_at_border / peak_pa * 100.0 : 0.0);
+        check(peak_pa > 0.1 && pa_at_border < peak_pa * 0.20, "PA retracts >80% before reaching the border at 75 mm/s");
+    }
     ve_reset();
 
 

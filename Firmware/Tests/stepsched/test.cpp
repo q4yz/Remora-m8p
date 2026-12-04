@@ -230,6 +230,10 @@ static void lateInterrupt()
            (int)q.fb[0], (int)ideal, (unsigned)q.s.lateMax);
     CHECK(std::abs(q.fb[0] - ideal) <= 2);
     CHECK(minPulse(q.pins, 0, true) >= PULSE && minPulse(q.pins, 0, false) >= PULSE && q.pins.bad == 0);
+    std::vector<uint64_t> up = rises(q.pins, 0);
+    uint64_t minGap = ~0ull;
+    for (size_t i = 1; i < up.size(); i++) if (up[i] - up[i - 1] < minGap) minGap = up[i] - up[i - 1];
+    CHECK(minGap >= q.s.getMinInterval());
 }
 
 static void idle()

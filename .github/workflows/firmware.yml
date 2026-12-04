@@ -34,6 +34,8 @@ jobs:
         run: sh LinuxCNC/Components/JointShape/test/run.sh
       - name: Bed mesh component (realtime Z compensation)
         run: sh LinuxCNC/Components/BedMesh/test/run.sh
+      - name: Remora SPI component (CRC-8, control loop, pgain)
+        run: sh LinuxCNC/Components/Remora-spi/test/run.sh
 
   firmware:
     name: ${{ matrix.target }}

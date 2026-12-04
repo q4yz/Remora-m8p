@@ -31,6 +31,9 @@
 #define FRAME_QUEUE         4       // frames the NSS interrupt can hold for tasks() (one slot stays free)
 #define DMA_SETTLE_READS    64      // reads of the DMA counter while the last byte reaches memory
 
+// CRC-8/SMBUS (poly 0x07, init 0x00, no reflect, xorout 0x00)
+uint8_t remoraCrc8(const uint8_t* data, uint32_t len);
+
 
 class LinkHardware
 {
@@ -64,6 +67,7 @@ class RemoraLink
         rxData_t            isrFrame;           // the frame being taken, the interrupt's
         rxData_t            frameQueue[FRAME_QUEUE];
         volatile bool       frameTorn[FRAME_QUEUE];
+        volatile bool       frameBadCrc[FRAME_QUEUE];
         volatile uint8_t    qHead;              // next slot the interrupt fills
         volatile uint8_t    qTail;              // next slot tasks() takes
         volatile uint32_t   lastEdgeTick;       // millis() of the last NSS edge
@@ -99,11 +103,15 @@ class RemoraLink
         void stopLink(void);        // SD upload: stop the DMA, the interrupt queues nothing
         void restartLink(void);     // resume after stopLink(), or re-align
 
+        // snapshot ptrTxData into a DMA source buffer and stamp byte-63 CRC-8 (unless PRU_UPLOAD)
+        static void prepareTxFrame(const volatile txData_t* src, txData_t* dst);
+
         // link statistics, printed by main() while the link is down (REMORA_DEBUG)
         volatile uint32_t   dbgFrames;          // frames taken from the queue
         volatile uint32_t   dbgReads;           // good PRU_READ frames
         volatile uint32_t   dbgWrites;          // good PRU_WRITE frames
-        volatile uint32_t   dbgRejects;         // frames with an unknown header
+        volatile uint32_t   dbgRejects;         // frames with an unknown header or bad CRC-8
+        volatile uint32_t   dbgCrcErrors;       // PRU_READ / PRU_WRITE frames rejected by CRC-8
         volatile uint32_t   dbgTimeouts;        // re-aligns after torn frames
         volatile int32_t    dbgLastBad;         // header of the last rejected frame
         volatile uint32_t   dbgRearms;          // re-arms after a quiet bus
