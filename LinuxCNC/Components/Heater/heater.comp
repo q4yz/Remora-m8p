@@ -1,0 +1,186 @@
+component heater "Heater safety: E-stop and link gate, min / max temperature, thermal runaway (following error)";
+
+description """
+One instance per heater (extruder, heated bed), between its control loop
+(PIDcontroller, or a watermark comparator) and the board's heater output.
+
+\\fBcv-out\\fR is \\fBcv-in\\fR (clamped to 0 ... \\fBmax-cv\\fR) while
+\\fBheat-ok\\fR holds, else 0: the board answers (\\fBlink-ok\\fR,
+remora-status), the machine is out of E-stop (\\fBenable\\fR,
+iocontrol.0.user-enable-out) and there is no fault. Net \\fBheat-ok\\fR
+to the PID's \\fB.auto\\fR as well: manual mode outputs 0.
+
+\\fBMin / max temperature\\fR (Klipper's min_temp / max_temp): once the
+link has been up \\fBsettle-time\\fR seconds (the first readings), a
+temperature below \\fBmin-temp\\fR (an open or missing thermistor) or above
+\\fBmax-temp\\fR (a shorted one, an overheating heater) or not a number is
+a fault - also while the heater is off. \\fBfault-code\\fR 1 / 2 / 3.
+
+\\fBThermal runaway\\fR (Klipper's verify_heater, the heater's following
+error): while the heater may heat and its target \\fBsp\\fR is above 0,
+every second below \\fBsp\\fR - \\fBhysteresis\\fR adds (\\fBsp\\fR -
+\\fBhysteresis\\fR - temperature) to \\fBerror\\fR (degC x s); reaching
+\\fBmax-error\\fR is a fault (\\fBfault-code\\fR 4): the temperature fell
+away from the target (a heater cartridge out of its block, a thermistor
+fallen out, a fan blowing on it). Back within \\fBhysteresis\\fR of the
+target clears the sum. While heating up to a new target the temperature
+must rise \\fBheating-gain\\fR degrees every \\fBcheck-gain-time\\fR
+seconds, else the sum decides (\\fBfault-code\\fR 5 once it reaches
+\\fBmax-error\\fR before the target): a heater that does not heat.
+
+A fault turns \\fBcv-out\\fR off at once and holds \\fBfault\\fR /
+\\fBfault-out\\fR TRUE: net \\fBfault-out\\fR (all heaters chained through
+\\fBfault-in\\fR) to the E-stop latch's \\fBfault-in\\fR. A thermal runaway
+stays latched until the machine has been switched off (\\fBenable\\fR
+FALSE, the E-stop it caused); a temperature out of range stays as long as
+it is out of range - the E-stop cannot be reset before. One error message
+per fault.
+
+.nf
+loadrt heater names=heater-extruder,heater-bed
+addf heater-extruder servo-thread
+setp heater-extruder.min-temp 5
+setp heater-extruder.max-temp 280
+setp heater-extruder.check-gain-time 20
+net remora-status => heater-extruder.link-ok
+net user-enable-out => heater-extruder.enable
+net extruder-PV => heater-extruder.pv
+net extruder-SP => heater-extruder.sp
+net extruder-pid-CV PID-extruder.CV => heater-extruder.cv-in
+net extruder-heater-SP heater-extruder.cv-out => remora.SP.0
+net extruder-heat-ok heater-extruder.heat-ok => PID-extruder.auto
+net heater-fault-extruder heater-extruder.fault-out => heater-bed.fault-in
+net heater-fault heater-bed.fault-out => estop-latch.0.fault-in
+.fi
+""";
+
+pin in float pv "The heater's temperature (degC)";
+pin in float sp "Its target (degC, 0 = off)";
+pin in float cv_in "The control loop's output (duty, %)";
+pin in bit link_ok "The board answers (remora-status)";
+pin in bit enable "The machine is out of E-stop (iocontrol.0.user-enable-out)";
+pin in bit fault_in "The previous heater's fault-out (a chain to one E-stop input)";
+
+pin out float cv_out "To the heater output: cv-in while heat-ok, else 0";
+pin out bit heat_ok "The heater may heat: link-ok, enable, no fault (net to the PID's .auto)";
+pin out bit temp_ok "The temperature is within min-temp ... max-temp";
+pin out bit fault "This heater's fault";
+pin out bit fault_out "fault-in OR fault: net to the next heater or the E-stop latch";
+pin out s32 fault_code "0 none, 1 below min-temp, 2 above max-temp, 3 no reading, 4 thermal runaway, 5 not heating";
+pin out float error "The thermal runaway sum (degC x s)";
+
+param rw float min_temp = 5.0 "Below this: a fault (open thermistor)";
+param rw float max_temp = 300.0 "Above this: a fault";
+param rw float max_cv = 100.0 "cv-out never exceeds this";
+param rw float max_error = 120.0 "Thermal runaway sum that is a fault (degC x s), Klipper's max_error";
+param rw float hysteresis = 5.0 "Within this of the target the runaway sum is cleared (degC)";
+param rw float heating_gain = 2.0 "Heating up: the rise expected every check-gain-time (degC)";
+param rw float check_gain_time = 20.0 "Heating up: seconds for heating-gain (60 for a bed)";
+param rw float settle_time = 2.0 "Seconds after link-ok before the range check (the first readings)";
+
+variable double settled = 0.0;
+variable double last_target = 0.0;
+variable double goal_temp = 0.0;
+variable double goal_time = 0.0;
+variable int approaching = 0;
+variable int stalled = 0;
+variable int runaway = 0;
+variable int reported = 0;
+
+license "GPL";
+author "LinuxCNC_UI";
+
+function _ fp "Gate the heater output, check its temperature";
+;;
+
+#include <rtapi_math.h>
+
+/* a reading: a number, not inf / nan (rtapi_math has no isfinite) */
+#define READING(x) ((x) == (x) && fabs(x) < 1e6)
+
+FUNCTION(_) {
+    int code = 0;
+    int allowed = link_ok && enable;
+    double target = allowed ? sp : 0.0;
+
+    /* --- min / max temperature, once the readings are in --- */
+    if (link_ok) {
+        if (settled < settle_time) settled += fperiod;
+    } else {
+        settled = 0.0;
+    }
+    temp_ok = 0;
+    if (!READING(pv)) {
+        if (settled >= settle_time) code = 3;
+    } else if (pv < min_temp) {
+        if (settled >= settle_time) code = 1;
+    } else if (pv > max_temp) {
+        if (settled >= settle_time) code = 2;
+    } else {
+        temp_ok = 1;
+    }
+
+    /* --- thermal runaway (Klipper's verify_heater, in servo periods) --- */
+    if (!enable) {
+        runaway = 0;                 /* the E-stop it caused: the operator resets */
+    }
+    if (!allowed || target <= 0.0 || !READING(pv)) {
+        error = 0.0;
+        approaching = 0;
+        stalled = 0;
+        last_target = target;
+    } else if (pv >= target - hysteresis) {
+        approaching = 0;
+        stalled = 0;
+        if (pv <= target + hysteresis) error = 0.0;
+        last_target = target;
+    } else {
+        error += ((target - hysteresis) - pv) * fperiod;
+        if (target != last_target) {
+            /* a new target: heating up, the gain checks start */
+            approaching = 1;
+            stalled = 0;
+            goal_temp = pv + heating_gain;
+            goal_time = check_gain_time;
+            error = 0.0;
+            last_target = target;
+        } else if (approaching) {
+            if (pv >= goal_temp) {
+                goal_temp = pv + heating_gain;
+                goal_time = check_gain_time;
+                error = 0.0;
+            } else {
+                goal_time -= fperiod;
+                if (goal_time <= 0.0) {                  /* no longer rising: the sum decides */
+                    approaching = 0;
+                    stalled = 1;
+                }
+            }
+        }
+        if (!approaching && error >= max_error && !runaway) {
+            runaway = stalled ? 5 : 4;
+        }
+    }
+    if (runaway && code == 0) code = runaway;
+
+    fault = code != 0;
+    fault_code = code;
+    fault_out = fault_in || fault;
+    if (fault && !reported) {
+        static const char *what[] = {"", "below min_temp", "above max_temp", "no reading",
+                                     "thermal runaway: the temperature fell away from the target",
+                                     "not heating at the expected rate"};
+        rtapi_print_msg(RTAPI_MSG_ERR, "heater fault: %s (%.1f C, target %.1f C, min %.0f / max %.0f): E-stop\n",
+                        what[code], (double)pv, (double)sp, (double)min_temp, (double)max_temp);
+        reported = 1;
+    } else if (!fault) {
+        reported = 0;
+    }
+
+    heat_ok = allowed && !fault;
+    if (!heat_ok || !READING(cv_in) || cv_in <= 0.0) {
+        cv_out = 0.0;
+    } else {
+        cv_out = cv_in > max_cv ? max_cv : cv_in;
+    }
+}

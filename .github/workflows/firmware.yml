@@ -32,6 +32,8 @@ jobs:
         run: sh LinuxCNC/Components/Extruder/test/run.sh
       - name: Joint shape component (input shaper off with the machine)
         run: sh LinuxCNC/Components/JointShape/test/run.sh
+      - name: Heater component (min / max temperature, thermal runaway)
+        run: sh LinuxCNC/Components/Heater/test/run.sh
       - name: Bed mesh component (realtime Z compensation)
         run: sh LinuxCNC/Components/BedMesh/test/run.sh
       - name: Remora SPI component (CRC-8, control loop, pgain)
