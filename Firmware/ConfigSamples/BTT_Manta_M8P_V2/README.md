@@ -53,6 +53,27 @@ from EXP1/EXP2. Keep the wires short and start with a low SPI clock:
 loadrt remora-spi SPI_clk_div=64 PRU_base_freq=40000 ...
 ```
 
+### With a BTT CB1
+
+The CB1's header pins 24 (CE0) and 22 (GPIO25) are not connected: chip select
+and reset go to free GPIOs (see `LinuxCNC/Components/Remora-spi/README.md`).
+
+| Signal | CB1 header | M8P EXP2 |
+|---|---|---|
+| MOSI | 19 (PH7) | 6 |
+| MISO | 21 (PH8) | 1 |
+| SCLK | 23 (PH6) | 2 |
+| Chip select | 15 (PC10) | 4 |
+| Reset | 13 (PC12) | 3 |
+| GND | 25 | 9 |
+
+```
+loadrt remora-spi PRU_base_freq=40000 SPI_freq=1000000 spi_cs_pin=PC10 reset_pin=PC12
+```
+
+Header pin 17 is 3.3 V, not a GPIO. On a CB1 V2.1 port C runs at 1.8 V: use
+two free 3.3 V GPIOs on another port there.
+
 ## Stepper drivers
 
 | Driver | Step | Dir | Enable | UART / CS | Endstop |

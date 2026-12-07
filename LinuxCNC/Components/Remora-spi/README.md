@@ -48,13 +48,23 @@ On the Pi drivers the PRU reset is fixed on GPIO25.
    `/boot/armbianEnv.txt` (Armbian) or `/boot/BoardEnv.txt` (BTT image).
 3. Pick a free 3.3 V GPIO for the PRU reset and wire it to the board's reset
    pin input (Manta M8P: EXP2 pin 3). Allwinner GPIOs are numbered
-   `(port - 'A') * 32 + pin`, so `reset_pin=PH9` is line 233 on gpiochip0. Port C
-   runs at 1.8 V on CB1 V2.1, don't use it there.
+   `(port - 'A') * 32 + pin`, so `reset_pin=PH9` is line 233 on gpiochip0.
 4. The CB1 puts SPI1 on the same header pins as a Raspberry Pi (MOSI 19 = PH7,
    MISO 21 = PH8, SCLK 23 = PH6), but **the CE0 (pin 24) and GPIO25 (pin 22)
    positions are not connected on the CB1**. Use free GPIOs for chip select and
    reset instead, e.g. header pin 15 (PC10) and pin 13 (PC12), wired to the
    board's chip select and reset inputs (Manta M8P: EXP2 pin 4 and pin 3).
+   Header pin 17 is 3.3 V, not a GPIO. Port C runs at 1.8 V on the CB1 V2.1:
+   there pick two free 3.3 V GPIOs on another port (e.g. `PH9`) instead.
+
+   | Signal | CB1 header | Manta M8P EXP2 (V1 and V2) |
+   |---|---|---|
+   | MOSI | 19 (PH7) | 6 |
+   | MISO | 21 (PH8) | 1 |
+   | SCLK | 23 (PH6) | 2 |
+   | Chip select | 15 (PC10) | 4 |
+   | Reset | 13 (PC12) | 3 |
+   | GND | 25 | 9 |
 5. Load the component, for example:
 
 ```
