@@ -1,0 +1,41 @@
+#ifndef BOARD_H
+#define BOARD_H
+
+/***********************************************************************
+    Creality V4.3.1 (Ender-3 V2 Neo / Ender-3 Neo / Ender-3 Max Neo),
+    STM32F103RET6, 8 MHz crystal, 512 KB flash behind Creality's 28 KB
+    bootloader (firmware.bin on the SD card, renamed to a new name for
+    every flash)
+
+    Built as an AMS node only (REMORA_AMS_NODE, ams/AMS_PROTOCOL.md): the
+    LinuxCNC host drives a filament changer with it over the USB port
+    (USART1 PA9 / PA10 behind the CH340, /dev/ttyUSB0), outside the
+    realtime loop. The board has no pin configuration of its own: the
+    host sends it ([ams] in printer.cfg). Its pins, as Creality wires
+    them:
+
+      driver  step   dir    enable          (TMC2208 standalone)
+      X       PC_2   PB_9   PC_3 (shared, active low, every driver)
+      Y       PB_8   PB_7   PC_3
+      Z       PB_6   PB_5   PC_3
+      E       PB_4   PB_3   PC_3
+      endstops  X PA_5, Y PA_6, Z PA_7 (filament sensors: pull up)
+      probe     PB_1 (BLTouch signal), PB_0 (BLTouch servo)
+      outputs   PA_1 hotend heater, PA_2 bed heater, PA_0 part fan (MOSFETs)
+
+    Some V4.3.1 boards carry a GD32F303RET6 in place of the STM32: the
+    same pins and the same binary.
+************************************************************************/
+
+#define BOARD_NAME              "Creality-V4.3.1"
+
+// the AMS link: the console UART behind the CH340
+#define AMS_LINK_TX             PA_9
+#define AMS_LINK_RX             PA_10
+
+// pins the board itself uses: never one of the host's modules
+#define BOARD_RESERVED_PINS \
+    { "PA_9",  "USB serial (CH340 RX)" }, { "PA_10", "USB serial (CH340 TX)" }, \
+    { "PD_0",  "8 MHz crystal" },         { "PD_1",  "8 MHz crystal" },
+
+#endif

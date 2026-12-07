@@ -18,6 +18,14 @@
         "device_has_remove": ["LPTICKER"],
         "device_name": "STM32G0B1RETx"
     },
+    "CREALITY_V431": {
+        "inherits": ["MCU_STM32F103xE"],
+        "macros_add": ["REMORA_AMS_NODE"],
+        "supported_toolchains": ["GCC_ARM"],
+        "overrides": { "clock_source": "USE_PLL_HSE_XTAL|USE_PLL_HSI" },
+        "device_name": "STM32F103RE",
+        "bootloader_supported": true
+    },
     "EBB_SB2209": {
         "inherits": ["EBB42"],
         "macros_add": [

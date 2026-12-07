@@ -1,6 +1,6 @@
 // The hub / standalone Remora program. CAN expansion nodes (REMORA_CAN_NODE, e.g. the EBB42)
-// have their own main() in their target folder.
-#ifndef REMORA_CAN_NODE
+// have their own main() in node/, AMS nodes (REMORA_AMS_NODE) in ams/.
+#if !defined(REMORA_CAN_NODE) && !defined(REMORA_AMS_NODE)
 
 
 /*
@@ -1066,4 +1066,4 @@ int main()
     }
 }
 
-#endif // REMORA_CAN_NODE
+#endif // !REMORA_CAN_NODE && !REMORA_AMS_NODE
