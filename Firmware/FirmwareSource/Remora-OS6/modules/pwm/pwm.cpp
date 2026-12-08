@@ -16,8 +16,8 @@ void createPWM()
     int pwmMax = module["PWM Max"];
     const char* pin = module["PWM Pin"];
 
-    const char* hardware = module["Hardware PWM"];
-    const char* variable = module["Variable Freq"];
+    const char* hardware = module["Hardware PWM"] | "False";    // optional: LinuxCNC_UI never sends it
+    const char* variable = module["Variable Freq"] | "False";
     int period_sp = module["Period SP[i]"];
     int period = module["Period us"];
     float safeDuty = module["Safe Duty"] | 0.0f;      // duty (%) while LinuxCNC is disconnected

@@ -10,9 +10,9 @@ void createDigitalPin()
     printf("%s\n",comment);
 
     const char* pin = module["Pin"];
-    const char* mode = module["Mode"];
-    const char* invert = module["Invert"];
-    const char* modifier = module["Modifier"];
+    const char* mode = module["Mode"] | "";
+    const char* invert = module["Invert"] | "False";
+    const char* modifier = module["Modifier"] | "";
     int dataBit = module["Data Bit"];
     const char* safeState = module["Safe State"] | "Low";     // physical output level while LinuxCNC is disconnected
 
