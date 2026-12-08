@@ -699,7 +699,9 @@ bool CanHub::addRgb(int node, const char* pinName, int sp, int first, int count,
             if (n->modules[k][0] == MODULE_RGB && n->modules[k][1] == m[1]) first_of_pin = false;
         }
         if (m[0] == MODULE_RGB && first_of_pin) chains++;
-        if (m[1] != pin && !(m[0] == MODULE_STEPGEN && (m[4] == pin || m[5] == pin))) continue;
+        if (m[1] != pin &&
+            !(m[0] == MODULE_STEPGEN && (m[4] == pin || m[5] == pin)) &&
+            !(m[0] == MODULE_ACCEL && (m[3] == pin || m[4] == pin || m[5] == pin))) continue;
         if (m[0] != MODULE_RGB)
         {
             printf("CAN: node %d: pin %s used twice\n", node, canPinName(pin, name));

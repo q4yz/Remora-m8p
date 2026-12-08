@@ -59,8 +59,10 @@ void HAL_SD_MspInit(SD_HandleTypeDef *hsd)
             error("SDMMC clock Init error at %d in %s", __LINE__, __FILE__);
         }
 
-        /* Peripheral clock enable */
+        /* Peripheral clock enable and clean reset */
         __HAL_RCC_SDMMC1_CLK_ENABLE();
+        __HAL_RCC_SDMMC1_FORCE_RESET();
+        __HAL_RCC_SDMMC1_RELEASE_RESET();
 
         __HAL_RCC_GPIOC_CLK_ENABLE();
         __HAL_RCC_GPIOD_CLK_ENABLE();
@@ -90,6 +92,7 @@ void HAL_SD_MspInit(SD_HandleTypeDef *hsd)
         IRQn = SDMMC1_IRQn;
         HAL_NVIC_SetPriority(IRQn, 0, 0);   // 0: highest prio, 15 lowest
         NVIC_SetVector(IRQn, (uint32_t)&_SDMMC1_IRQHandler);
+        NVIC_ClearPendingIRQ(IRQn);
         HAL_NVIC_EnableIRQ(IRQn);
     }
     
@@ -143,6 +146,9 @@ uint8_t SD_Init(void)
 {
     uint8_t sd_state = MSD_OK;
 
+    SD_DMA_ReadPendingState = SD_TRANSFER_OK;
+    SD_DMA_WritePendingState = SD_TRANSFER_OK;
+
     hsd.Instance = SDMMC1;
     hsd.Init.ClockEdge = SDMMC_CLOCK_EDGE_RISING;
     hsd.Init.ClockPowerSave = SDMMC_CLOCK_POWER_SAVE_ENABLE;
@@ -151,11 +157,24 @@ uint8_t SD_Init(void)
     hsd.Init.ClockDiv = 2;          // SDMMC kernel clock / (2 * 2) = 50 MHz
 
     /* HAL SD initialization */
-    sd_state = HAL_SD_Init(&hsd);
+    if (HAL_SD_Init(&hsd) != HAL_OK)
+    {
+        sd_state = MSD_ERROR;
+    }
 
-    sd_state = HAL_SD_ConfigSpeedBusOperation(&hsd, SDMMC_SPEED_MODE_AUTO);
+    if (sd_state == MSD_OK)
+    {
+        if (HAL_SD_ConfigSpeedBusOperation(&hsd, SDMMC_SPEED_MODE_AUTO) != HAL_OK)
+        {
+            sd_state = MSD_ERROR;
+        }
+    }
 
-   
+    if (sd_state != MSD_OK)
+    {
+        SD_DeInit();
+    }
+
     return sd_state;
 }
 
@@ -167,6 +186,23 @@ uint8_t SD_DeInit(void)
 {
     uint8_t sd_state = MSD_OK;
 
+    if (hsd.State != HAL_SD_STATE_RESET)
+    {
+        uint32_t tickstart = HAL_GetTick();
+        while ((HAL_GetTick() - tickstart) < 500U)
+        {
+            HAL_SD_CardStateTypeDef card = HAL_SD_GetCardState(&hsd);
+            if (card == HAL_SD_CARD_TRANSFER || card == HAL_SD_CARD_ERROR)
+            {
+                break;
+            }
+        }
+        (void)SDMMC_CmdGoIdleState(hsd.Instance);
+    }
+
+    SD_DMA_ReadPendingState = SD_TRANSFER_OK;
+    SD_DMA_WritePendingState = SD_TRANSFER_OK;
+
     /* HAL SD deinitialization */
     if (HAL_SD_DeInit(&hsd) != HAL_OK)
     {
@@ -177,6 +213,13 @@ uint8_t SD_DeInit(void)
     SD_MspDeInit(&hsd, NULL);
 
     return sd_state;
+}
+
+void SD_Abort(void)
+{
+    HAL_SD_Abort(&hsd);
+    SD_DMA_ReadPendingState = SD_TRANSFER_OK;
+    SD_DMA_WritePendingState = SD_TRANSFER_OK;
 }
 
 /**
@@ -305,7 +348,16 @@ uint8_t SD_Erase(uint32_t StartAddr, uint32_t EndAddr)
  */
 uint8_t SD_GetCardState(void)
 {
-    return ((HAL_SD_GetCardState(&hsd) == HAL_SD_CARD_TRANSFER) ? SD_TRANSFER_OK : SD_TRANSFER_BUSY);
+    HAL_SD_CardStateTypeDef state = HAL_SD_GetCardState(&hsd);
+    if (state == HAL_SD_CARD_TRANSFER)
+    {
+        return SD_TRANSFER_OK;
+    }
+    if (state == HAL_SD_CARD_ERROR)
+    {
+        return SD_TRANSFER_ERROR;
+    }
+    return SD_TRANSFER_BUSY;
 }
 
 /**
@@ -339,6 +391,7 @@ void SD_GetCardInfo(SD_Cardinfo_t *CardInfo)
  *          This value can be one of the following values:
  *            @arg  SD_TRANSFER_OK: No data transfer is acting
  *            @arg  SD_TRANSFER_BUSY: Data transfer is acting
+ *            @arg  SD_TRANSFER_ERROR: Transfer failed or aborted
  */
 uint8_t SD_DMA_ReadPending(void)
 {
@@ -351,6 +404,7 @@ uint8_t SD_DMA_ReadPending(void)
  *          This value can be one of the following values:
  *            @arg  SD_TRANSFER_OK: No data transfer is acting
  *            @arg  SD_TRANSFER_BUSY: Data transfer is acting
+ *            @arg  SD_TRANSFER_ERROR: Transfer failed or aborted
  */
 uint8_t SD_DMA_WritePending(void)
 {
@@ -384,10 +438,25 @@ void HAL_SD_TxCpltCallback(SD_HandleTypeDef *hsd)
   */
 void HAL_SD_AbortCallback(SD_HandleTypeDef *hsd)
 {
-      //BSP_SD_AbortCallback();
+    if (SD_DMA_ReadPendingState == SD_TRANSFER_BUSY)
+    {
+        SD_DMA_ReadPendingState = SD_TRANSFER_ERROR;
+    }
+    if (SD_DMA_WritePendingState == SD_TRANSFER_BUSY)
+    {
+        SD_DMA_WritePendingState = SD_TRANSFER_ERROR;
+    }
 }
 
 void HAL_SD_ErrorCallback(SD_HandleTypeDef *hsd)
 {
-    printf("SD_Error: 0x%x\n", hsd->ErrorCode);
+    if (SD_DMA_ReadPendingState == SD_TRANSFER_BUSY)
+    {
+        SD_DMA_ReadPendingState = SD_TRANSFER_ERROR;
+    }
+    if (SD_DMA_WritePendingState == SD_TRANSFER_BUSY)
+    {
+        SD_DMA_WritePendingState = SD_TRANSFER_ERROR;
+    }
+    printf("SD_Error: 0x%lx\n", (unsigned long)hsd->ErrorCode);
 }

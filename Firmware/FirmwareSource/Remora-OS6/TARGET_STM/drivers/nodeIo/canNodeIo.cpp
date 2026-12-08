@@ -114,10 +114,30 @@ void canIoConfigure(uint8_t pin, bool output, uint8_t modifier, bool level)
 }
 
 
+// the pin byte is the STM32 PinName (port << 4 | number)
+#define ANALOG_PINS 4                       // CAN_NODE_ANALOG
+static analogin_t analogIn[ANALOG_PINS];
+static uint8_t analogPin[ANALOG_PINS];
+static int analogUsed = 0;
+
 void canIoRelease(uint8_t pin)
 {
     GPIO_TypeDef* port = portOf(pin);
     if (port) HAL_GPIO_DeInit(port, (uint16_t)(1u << CAN_PIN_NUMBER(pin)));
+
+    for (int i = 0; i < analogUsed; i++)
+    {
+        if (analogPin[i] == pin)
+        {
+            analogUsed--;
+            if (i < analogUsed)
+            {
+                analogPin[i] = analogPin[analogUsed];
+                analogIn[i] = analogIn[analogUsed];
+            }
+            break;
+        }
+    }
 }
 
 
@@ -146,12 +166,6 @@ void canIoSetOutput(uint8_t pin, bool output)
     __set_PRIMASK(primask);
 }
 
-
-// the pin byte is the STM32 PinName (port << 4 | number)
-#define ANALOG_PINS 4                       // CAN_NODE_ANALOG
-static analogin_t analogIn[ANALOG_PINS];
-static uint8_t analogPin[ANALOG_PINS];
-static int analogUsed = 0;
 
 bool canIoAnalogCapable(uint8_t pin)
 {

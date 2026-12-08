@@ -17,7 +17,9 @@ static bool timerInfo(TIM_TypeDef* tim, uint32_t* request, bool* moe)
 {
     *moe = false;
     if (tim == TIM1) { *request = DMA_REQUEST_TIM1_UP; *moe = true; return true; }
+#ifdef REMORA_CAN_NODE
     if (tim == TIM3) { *request = DMA_REQUEST_TIM3_UP; return true; }
+#endif
 #ifdef TIM4
     if (tim == TIM4) { *request = DMA_REQUEST_TIM4_UP; return true; }
 #endif

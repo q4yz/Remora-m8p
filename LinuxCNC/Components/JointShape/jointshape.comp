@@ -91,11 +91,11 @@ static void make_shaper(struct __comp_state *__comp_inst, double f, int type, do
 {
     double df, k, td, a[4], t[4], sum;
     int n = 0, i;
-    if (f <= 0.0 || type <= 0) {
+    if (!(f > 0.0) || type <= 0) {
         n_imp = 0;
         return;
     }
-    if (zeta < 0.0) zeta = 0.0;
+    if (!(zeta >= 0.0)) zeta = 0.0;
     if (zeta > 0.9) zeta = 0.9;
     df = sqrt(1.0 - zeta * zeta);
     k = exp(-zeta * M_PI / df);
@@ -140,11 +140,12 @@ static void make_shaper(struct __comp_state *__comp_inst, double f, int type, do
 static double sample(struct __comp_state *__comp_inst, double delay_s, double period)
 {
     double d = period > 0.0 ? delay_s / period : 0.0;
-    int i0 = (int)d;
-    double frac = d - i0;
+    if (!(d >= 0.0)) d = 0.0;
     int max = filled - 1;
+    if (max < 0) max = 0;
+    int i0 = (d >= max) ? max : (int)d;
+    double frac = (d >= max) ? 0.0 : (d - i0);
     double a, b;
-    if (i0 >= max) { i0 = max; frac = 0.0; }
     a = hist[(head - i0 + HIST * 2) % HIST];
     b = hist[(head - i0 - 1 + HIST * 2) % HIST];
     return a + (b - a) * frac;

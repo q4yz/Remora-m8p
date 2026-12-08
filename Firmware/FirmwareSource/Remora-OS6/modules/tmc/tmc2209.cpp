@@ -16,15 +16,15 @@ void createTMC2209()
 {
     printf("Make TMC2209\n");
 
-    const char* comment = module["Comment"];
-    printf("%s\n",comment);
+    const char* comment = module["Comment"] | "";
+    printf("%s\n", comment);
 
-    const char* RxPin = module["RX pin"];
+    const char* RxPin = module["RX pin"] | "";
     float RSense = module["RSense"];
     uint8_t address = module["Address"];
     uint16_t current = module["Current"];
     uint16_t microsteps = module["Microsteps"];
-    const char* stealth = module["Stealth chop"];
+    const char* stealth = module["Stealth chop"] | "";
     uint16_t stall = module["Stall sensitivity"];
 
     bool stealthchop;

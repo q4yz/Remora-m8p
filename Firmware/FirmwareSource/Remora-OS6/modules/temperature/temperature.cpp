@@ -8,17 +8,23 @@
 void createTemperature()
 {
     printf("Make Temperature measurement object\n");
-    const char* comment = module["Comment"];
-    printf("%s\n",comment);
+    const char* comment = module["Comment"] | "";
+    printf("%s\n", comment);
 
-    int pv = module["PV[i]"];
+    int pv = module["PV[i]"] | -1;
     const char* sensor = module["Sensor"] | "";
+
+    if (pv < 0 || pv >= VARIABLES)
+    {
+        printf("Error - Temperature PV[i] %d out of range\n", pv);
+        return;
+    }
 
     ptrProcessVariable[pv]  = &txData.processVariable[pv];
 
     if (!strcmp(sensor, "Thermistor"))
     {
-        const char* pinSensor = module["Thermistor"]["Pin"];
+        const char* pinSensor = module["Thermistor"]["Pin"] | "";
         float beta =  module["Thermistor"]["beta"];
         int r0 = module["Thermistor"]["r0"];
         int t0 = module["Thermistor"]["t0"];

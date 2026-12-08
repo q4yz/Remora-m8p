@@ -589,8 +589,8 @@ This is throwing errors from axis.py for some reason...
 	}
 
 	rtapi_snprintf(name, sizeof(name), "%s.write", prefix);
-	/* no FP operations */
-	retval = hal_export_funct(name, spi_write, 0, 0, 0, comp_id);
+	/* converts float/double HAL pins into the TX frame */
+	retval = hal_export_funct(name, spi_write, 0, 1, 0, comp_id);
 	if (retval < 0) {
 		rtapi_print_msg(RTAPI_MSG_ERR,
 		        "%s: ERROR: write function export failed\n", modname);
@@ -651,7 +651,7 @@ int rt_peripheral_init(void)
 	FILE *fp;
     int i, j;
     char buf[256];
-    ssize_t buflen;
+    size_t buflen;
     char *cptr;
     const int DTC_MAX = 8;
     const char *dtcs[DTC_MAX + 1];
@@ -661,11 +661,13 @@ int rt_peripheral_init(void)
     if ((fp = fopen("/proc/device-tree/compatible" , "rb"))){
 
         // Read the 'compatible' string-list from the device-tree
-        buflen = fread(buf, 1, sizeof(buf), fp);
-        if(buflen < 0) {
+        buflen = fread(buf, 1, sizeof(buf) - 1, fp);
+        fclose(fp);
+        if(buflen == 0) {
             rtapi_print_msg(RTAPI_MSG_ERR,"Failed to read platform identity.\n");
             return 0;
         }
+        buf[buflen] = '\0';
 
         // Decompose the device-tree buffer into a string-list with the pointers to
         // each string in dtcs. Don't go beyond the buffer's size.
@@ -673,7 +675,7 @@ int rt_peripheral_init(void)
         for(i = 0, cptr = buf; i < DTC_MAX && cptr; i++) {
             dtcs[i] = cptr;
             j = strlen(cptr);
-            if((cptr - buf) + j + 1 < buflen)
+            if((size_t)((cptr - buf) + j + 1) < buflen)
                 cptr += j + 1;
             else
                 cptr = NULL;
@@ -947,16 +949,8 @@ int rt_bcm2835_init(void)
      */
     memfd = -1;
     ok = 0;
-    if (geteuid() == 0)
+    if ((memfd = rtapi_open_as_root("/dev/mem", O_RDWR | O_SYNC)) >= 0)
     {
-      /* Open the master /dev/mem device */
-      if ((memfd = rtapi_open_as_root("/dev/mem", O_RDWR | O_SYNC) ) < 0) 
-	{
-	  fprintf(stderr, "bcm2835_init: Unable to open /dev/mem: %s\n",
-		  strerror(errno)) ;
-	  goto exit;
-	}
-      
       /* Base of the peripherals block is mapped to VM */
       bcm2835_peripherals = mapmem("gpio", bcm2835_peripherals_size, memfd, bcm2835_peripherals_base);
       if (bcm2835_peripherals == MAP_FAILED) goto exit;
@@ -980,11 +974,10 @@ int rt_bcm2835_init(void)
     }
     else
     {
-      /* Not root, try /dev/gpiomem */
-      /* Open the master /dev/mem device */
+      /* Fallback: try /dev/gpiomem (GPIO only) */
       if ((memfd = open("/dev/gpiomem", O_RDWR | O_SYNC) ) < 0) 
 	{
-	  fprintf(stderr, "bcm2835_init: Unable to open /dev/gpiomem: %s\n",
+	  fprintf(stderr, "bcm2835_init: Unable to open /dev/mem or /dev/gpiomem: %s\n",
 		  strerror(errno)) ;
 	  goto exit;
 	}
@@ -1025,7 +1018,7 @@ int rt_rp1lib_init(void)
     // map memory
     inst->mem_fd = rtapi_open_as_root("/dev/mem", O_RDWR | O_SYNC);
     if (inst->mem_fd < 0)
-        return errno;
+        return -1;
 
     inst->priv = mmap(
         NULL,
@@ -1038,8 +1031,11 @@ int rt_rp1lib_init(void)
 
     DEBUG_PRINT("Base address: %11lx, size: %lx, mapped at address: %p\n", inst->phys_addr, RP1_BAR1_LEN, inst->priv);
 
-    if (inst->priv == MAP_FAILED)
-        return errno;
+    if (inst->priv == MAP_FAILED) {
+        close(inst->mem_fd);
+        inst->mem_fd = -1;
+        return -1;
+    }
 
     return 1;
 }
@@ -1379,10 +1375,11 @@ void spi_read()
 						// the PRU DDS accumulator uses 32 bit counter, this code converts that counter into 64 bits */
 						old_count[i] = count[i];
 						count[i] = rxData.jointFeedback[i];
-						accum_diff = count[i] - old_count[i];
+						int64_t diff64 = (int64_t)count[i] - (int64_t)old_count[i];
+						accum_diff = (int32_t)diff64;
 						
 						// spike filter
-						if (abs(count[i] - old_count[i]) > M && filter_count[i] < n)
+						if ((diff64 > M || diff64 < -M) && filter_count[i] < n)
 						{
 							// recent big change: hold previous value
 							++filter_count[i];
@@ -1410,7 +1407,7 @@ void spi_read()
 					// Inputs
 					for (i = 0; i < DIGITAL_INPUTS; i++)
 					{
-						if ((rxData.inputs & (1 << i)) != 0)
+						if (((uint32_t)rxData.inputs & (1u << i)) != 0)
 						{
 							*(data->inputs[i]) = 1; 		// input is high
 							*(data->inputs[i+DIGITAL_INPUTS]) = 0;  // inverted
@@ -1554,7 +1551,7 @@ int spi_transfer()
 	}
 	else if (rp1 == true)
 	{
-		rp1spi_transfer(0, txData.txBuffer, rxData.rxBuffer, SPIBUFSIZE);
+		rp1spi_transfer((uint8_t)SPI_num, txData.txBuffer, rxData.rxBuffer, SPIBUFSIZE);
 	}
 	else if (gspi == true)
 	{

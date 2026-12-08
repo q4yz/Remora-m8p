@@ -6,15 +6,21 @@
 
 void createDigitalPin()
 {
-    const char* comment = module["Comment"];
-    printf("%s\n",comment);
+    const char* comment = module["Comment"] | "";
+    printf("%s\n", comment);
 
-    const char* pin = module["Pin"];
+    const char* pin = module["Pin"] | "";
     const char* mode = module["Mode"] | "";
     const char* invert = module["Invert"] | "False";
     const char* modifier = module["Modifier"] | "";
-    int dataBit = module["Data Bit"];
+    int dataBit = module["Data Bit"] | -1;
     const char* safeState = module["Safe State"] | "Low";     // physical output level while LinuxCNC is disconnected
+
+    if (dataBit < 0 || dataBit >= 16)
+    {
+        printf("Error - Digital Pin Data Bit %d out of range\n", dataBit);
+        return;
+    }
 
     int mod;
     bool inv;

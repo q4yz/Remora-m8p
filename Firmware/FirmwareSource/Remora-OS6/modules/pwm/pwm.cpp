@@ -9,16 +9,16 @@
 
 void createPWM()
 {
-    const char* comment = module["Comment"];
-    printf("%s\n",comment);
+    const char* comment = module["Comment"] | "";
+    printf("%s\n", comment);
 
-    int sp = module["SP[i]"];
+    int sp = module["SP[i]"] | -1;
     int pwmMax = module["PWM Max"];
-    const char* pin = module["PWM Pin"];
+    const char* pin = module["PWM Pin"] | "";
 
     const char* hardware = module["Hardware PWM"] | "False";    // optional: LinuxCNC_UI never sends it
     const char* variable = module["Variable Freq"] | "False";
-    int period_sp = module["Period SP[i]"];
+    int period_sp = module["Period SP[i]"] | -1;
     int period = module["Period us"];
     float safeDuty = module["Safe Duty"] | 0.0f;      // duty (%) while LinuxCNC is disconnected
     int tempPv = module["Temp PV[i]"] | -1;           // optional paired thermistor PV[i] for hard thermal cutoff
@@ -26,6 +26,12 @@ void createPWM()
     float maxTemp = module["Max Temp"] | 0.0f;
     volatile float* ptrTempPV = (tempPv >= 0 && tempPv < VARIABLES && maxTemp > 0.0f)
         ? &txData.processVariable[tempPv] : nullptr;
+
+    if (sp < 0 || sp >= VARIABLES)
+    {
+        printf("Error - PWM SP[i] %d out of range\n", sp);
+        return;
+    }
 
     printf("Safe duty %d%%\n", (int)safeDuty);
     if (ptrTempPV)
@@ -42,6 +48,11 @@ void createPWM()
         // Hardware PWM
         if (!strcmp(variable,"True"))
         {
+            if (period_sp < 0 || period_sp >= VARIABLES)
+            {
+                printf("Error - PWM Period SP[i] %d out of range\n", period_sp);
+                return;
+            }
             // Variable frequency hardware PWM
             ptrSetPoint[period_sp] = &rxData.setPoint[period_sp];
 
@@ -104,7 +115,7 @@ PWM::PWM(volatile float &ptrSP, std::string portAndPin) :
 PWM::PWM(volatile float &ptrSP, std::string portAndPin, int pwmMax) :
 	ptrSP(&ptrSP),
 	portAndPin(portAndPin),
-	pwmMax(pwmMax)
+	pwmMax(pwmMax < 0 ? 0 : (pwmMax > PID_PWM_MAX - 1 ? PID_PWM_MAX - 1 : pwmMax))
 {
 	printf("Creating software PWM with PWM Max @ pin %s\n", this->portAndPin.c_str());
     //cout << "Creating software PWM with PWM Max @ pin " << this->portAndPin << endl;
@@ -152,9 +163,9 @@ void PWM::update()
 		}
 	}
 
-    // ensure SP is within range. LinuxCNC PID can have -ve command value
-	if (this->SP > 100) this->SP = 100;
-    if (this->SP < 0) this->SP = 0;
+    // ensure SP is within range (negated check also turns NaN into 0)
+	if (!(this->SP >= 0.0f)) this->SP = 0.0f;
+	if (this->SP > 100.0f) this->SP = 100.0f;
 
 	// the SP is as a percentage (%)
 	// scale the pwm output range (0 - pwmMax) = (0 - 100%)

@@ -613,7 +613,9 @@ void configThreads()
         thread = *it;
         
         const char* configor = thread["Thread"] | "";
-        uint32_t    freq = thread["Frequency"];
+        uint32_t    freq = thread["Frequency"] | 0u;
+
+        if (freq == 0) continue;
 
         if (!strcmp(configor,"Base"))
         {
@@ -666,8 +668,8 @@ void loadModules()
     {
         module = *it;
         
-        const char* thread = module["Thread"];
-        const char* type = module["Type"];
+        const char* thread = module["Thread"] | "";
+        const char* type = module["Type"] | "";
 
         if (!strcmp(thread,"Base"))
         {

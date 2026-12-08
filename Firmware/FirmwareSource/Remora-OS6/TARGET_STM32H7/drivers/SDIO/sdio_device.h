@@ -62,10 +62,12 @@ extern "C"
   */
 #define SD_TRANSFER_OK ((uint8_t)0x00)
 #define SD_TRANSFER_BUSY ((uint8_t)0x01)
+#define SD_TRANSFER_ERROR ((uint8_t)0x02)
 
   /* Exported functions */
   uint8_t SD_Init(void);
   uint8_t SD_DeInit(void);
+  void SD_Abort(void);
   uint8_t SD_ReadBlocks(uint32_t *pData, uint32_t ReadAddr, uint32_t NumOfBlocks, uint32_t Timeout);
   uint8_t SD_WriteBlocks(uint32_t *pData, uint32_t WriteAddr, uint32_t NumOfBlocks, uint32_t Timeout);
   uint8_t SD_ReadBlocks_DMA(uint32_t *pData, uint32_t ReadAddr, uint32_t NumOfBlocks);

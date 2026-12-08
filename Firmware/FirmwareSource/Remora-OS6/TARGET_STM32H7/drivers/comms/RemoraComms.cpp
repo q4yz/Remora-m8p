@@ -179,7 +179,8 @@ void RemoraComms::init()
 
 void RemoraComms::startTransfer()
 {
-    HAL_SPI_TransmitReceive_DMA(&this->spiHandle, (uint8_t *)this->ptrTxData->txBuffer, (uint8_t *)this->spiRxBuffer.rxBuffer, SPI_BUFF_SIZE);
+    RemoraLink::prepareTxFrame(this->ptrTxData, &this->spiTxBuffer);
+    HAL_SPI_TransmitReceive_DMA(&this->spiHandle, (uint8_t *)this->spiTxBuffer.txBuffer, (uint8_t *)this->spiRxBuffer.rxBuffer, SPI_BUFF_SIZE);
 
     // HAL enables the DMA and SPI interrupts for its callbacks, they are not used and stay off
     HAL_NVIC_DisableIRQ(DMA1_Stream0_IRQn);
@@ -237,6 +238,9 @@ void RemoraComms::rearm()
     RX_STREAM->CR &= ~DMA_SxCR_EN;
     TX_STREAM->CR &= ~DMA_SxCR_EN;
     while ((RX_STREAM->CR & DMA_SxCR_EN) || (TX_STREAM->CR & DMA_SxCR_EN)) {}
+
+    // snapshot ptrTxData with byte-63 CRC-8 while TX DMA is stopped
+    RemoraLink::prepareTxFrame(this->ptrTxData, &this->spiTxBuffer);
 
     // the only way to empty the TX FIFO: reset the peripheral, then its configuration as
     // HAL_SPI_Init left it (CFG1 / CFG2 take writes only while SPE is 0)

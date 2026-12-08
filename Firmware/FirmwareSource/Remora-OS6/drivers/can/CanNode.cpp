@@ -249,7 +249,7 @@ uint16_t CanNode::readInputs()
 
 void CanNode::handleCommand(const canFrame_t& frame)
 {
-    if (frame.len < sizeof(canCommand_t)) return;
+    if (frame.len < 3) return;
     if (this->state != NODE_STATE_RUNNING && this->state != NODE_STATE_SAFE) return;
 
     canCommand_t cmd;

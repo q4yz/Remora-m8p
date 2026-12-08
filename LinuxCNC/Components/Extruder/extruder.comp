@@ -160,16 +160,16 @@ FUNCTION(_) {
         safe_pwm_out = pid_pwm_in;
     }
 
-    // 2. Sensor Range & Thermal Runaway Check
-    if (current_temp < min_valid_temp || current_temp > max_valid_temp) {
+    // 2. Sensor Range & Thermal Runaway Check (negated comparison catches NaN too)
+    if (!(current_temp >= min_valid_temp && current_temp <= max_valid_temp)) {
         fault_range = 1;
         safe_pwm_out = 0.0; // Cut hardware power instantly
     } else {
         fault_range = 0;
     }
 
-    // 3. Heatsink Fan Control
-    heatsink_fan = (current_temp > heatsink_fan_temp);
+    // 3. Heatsink Fan Control (fail-safe ON if temperature is NaN)
+    heatsink_fan = !(current_temp <= heatsink_fan_temp);
 
     // 4. Extruder Ready Signal
     temp_ready = (current_temp >= min_extrude_temp);
@@ -183,11 +183,11 @@ FUNCTION(_) {
         int n;
         double dx = pos_x - last_x, dy = pos_y - last_y, dz = pos_z - last_z;
         double speed = (have_last && fperiod > 0.0) ? sqrt(dx * dx + dy * dy + dz * dz) / fperiod : 0.0;
-        if (speed > 2000.0) speed = 0.0;   /* a jump (homing sets the position), not a move */
+        if (!(speed >= 0.0 && speed <= 2000.0)) speed = 0.0;   /* a jump (homing sets the position) or NaN, not a move */
         last_x = pos_x; last_y = pos_y; last_z = pos_z; have_last = 1;
         path_vel = speed;
         if (gate) ve_now = ve_ratio * speed;
-        if (ve_now > 500.0 || ve_now < -500.0) ve_now = 0.0;   /* nonsense: never */
+        if (!(ve_now >= -500.0 && ve_now <= 500.0)) ve_now = 0.0;   /* nonsense or NaN: never */
         ve_head = (ve_head + 1) % 512;
         ve_hist[ve_head] = ve_now;
         xy_hist[ve_head] = (fabs(vel_x) + fabs(vel_y) > min_xy_vel) ? 1 : 0;
@@ -224,7 +224,7 @@ FUNCTION(_) {
     // factor so a new value never jumps the position
     {
         double k = flow_percent;
-        if (k <= 0.0) k = 100.0;          // unset
+        if (!(k > 0.0)) k = 100.0;        // unset or NaN
         if (k < 10.0) k = 10.0;
         if (k > 500.0) k = 500.0;
         k = k / 100.0;
@@ -287,13 +287,15 @@ FUNCTION(_) {
     // 5. Heating Watchdog (Dead-Heater Detection)
     // If we want it hot, but it's cold, start counting
     if (machine_enabled && (safe_target_temp > current_temp + 3.0)) {
+        if (timer == 0.0) {
+            saved_temp = current_temp;
+        }
         timer += fperiod; // fperiod is the exact time since the last thread cycle (e.g. 0.001s)
 
         if (timer >= watchdog_time) {
             // 20 seconds have passed. Did it rise by at least 2 degrees?
             if (current_temp < (saved_temp + 2.0)) {
                 fault_watchdog = 1;
-                safe_pwm_out = 0.0; // Cut power, something is burning or broken
             }
             // Reset the timer and save the new baseline temp for the next 20s chunk
             timer = 0.0;
@@ -304,5 +306,8 @@ FUNCTION(_) {
         timer = 0.0;
         saved_temp = current_temp;
         fault_watchdog = 0;
+    }
+    if (fault_watchdog) {
+        safe_pwm_out = 0.0; // Cut power and keep it off while watchdog fault is active
     }
 }

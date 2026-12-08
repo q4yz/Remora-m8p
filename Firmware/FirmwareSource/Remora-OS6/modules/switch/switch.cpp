@@ -6,13 +6,20 @@
 
 void createSwitch()
 {
-    const char* comment = module["Comment"];
-    printf("%s\n",comment);
+    const char* comment = module["Comment"] | "";
+    printf("%s\n", comment);
 
-    const char* pin = module["Pin"];
+    const char* pin = module["Pin"] | "";
     const char* mode = module["Mode"] | "";
-    int pv = module["PV[i]"];
+    int pv = module["PV[i]"] | -1;
     float sp = module["SP"];
+
+    if (pv < 0 || pv >= VARIABLES)
+    {
+        printf("Error - Switch PV[i] %d out of range\n", pv);
+        return;
+    }
+    ptrProcessVariable[pv] = &txData.processVariable[pv];
 
     printf("Make Switch (%s) at pin %s\n", mode, pin);
 
