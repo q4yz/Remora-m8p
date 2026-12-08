@@ -64,6 +64,10 @@ void RemoraLink::prepareTxFrame(const volatile txData_t* src, txData_t* dst)
         {
             d[i] = txOverrideBuf[i];
         }
+        // one-shot: once this reply is armed into spiTxBuffer and clocked out by the host's
+        // POLL, the next rearm() immediately restores PRU_DATA so LinuxCNC never sees a
+        // leftover PRU_UPLOAD (0x75706c64) frame on startup
+        txOverrideActive = false;
         return;
     }
 

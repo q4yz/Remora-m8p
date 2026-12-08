@@ -114,8 +114,8 @@ bool configFound = false;           // config.txt as read at boot, reported to r
 bool sdCardError = false;           // the SD card could not be mounted at boot (not FAT, GPT, exFAT ...)
 static bool softwareReset = false;  // this boot followed NVIC_SystemReset() (SD upload): the card was not power-cycled
 
-#define SD_MOUNT_ATTEMPTS   5               // mount tries at boot
-#define SD_MOUNT_RETRY_US   250000          // between them
+#define SD_MOUNT_ATTEMPTS   7               // mount/read tries at boot (backoff 0.25, 0.5, 1, 2, 4, 8 s)
+#define SD_MOUNT_RETRY_US   250000          // initial pause before attempt 2, doubles each retry
 uint32_t configSize = 0;
 uint32_t configCrc = 0;
 
@@ -216,7 +216,11 @@ void readJsonConfig()
         if (attempt > 1)
         {
             sdReleaseAfterFail();
-            wait_us(SD_MOUNT_RETRY_US);
+            uint32_t delayMs = (SD_MOUNT_RETRY_US / 1000u) << (attempt - 2);
+            for (uint32_t ms = 0; ms < delayMs; ms++)
+            {
+                wait_us(1000);
+            }
         }
 
         // Try to mount the filesystem. After a software reset (an SD upload restarts the board) the card
