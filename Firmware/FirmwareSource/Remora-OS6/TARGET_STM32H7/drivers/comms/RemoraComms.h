@@ -29,6 +29,7 @@ class RemoraComms : public Module, public LinkHardware, public RemoraLink
         DMA_HandleTypeDef   hdma_spi_rx;
 
         volatile txData_t*  ptrTxData;
+        txData_t            spiTxBuffer;        // DMA source: snapshot of ptrTxData with byte-63 CRC-8 (heap: AXI SRAM)
         rxData_t            spiRxBuffer;        // DMA target, rewritten by every transfer (heap: AXI SRAM)
 
         bool                uploadMode;         // SD upload in progress

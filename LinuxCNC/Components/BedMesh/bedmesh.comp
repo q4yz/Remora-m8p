@@ -67,7 +67,9 @@ function _ fp "Interpolate and ramp the offset";
 
 static double clampd(double v, double lo, double hi)
 {
-    return v < lo ? lo : v > hi ? hi : v;
+    if (!(v >= lo)) return lo;
+    if (v > hi) return hi;
+    return v;
 }
 
 static double height(struct __comp_state *__comp_inst, double px, double py)
@@ -78,6 +80,8 @@ static double height(struct __comp_state *__comp_inst, double px, double py)
     fy = (clampd(py, gy0, gy1) - gy0) / (gy1 - gy0) * (gny - 1);
     i = (int)fx;
     j = (int)fy;
+    if (i < 0) i = 0;
+    if (j < 0) j = 0;
     if (i > gnx - 2) i = gnx - 2;
     if (j > gny - 2) j = gny - 2;
     tx = fx - i;
@@ -100,7 +104,7 @@ FUNCTION(_) {
     }
     /* take the staged mesh over at once */
     if (commit != commit_ack) {
-        if (nx >= 2 && ny >= 2 && nx * ny <= MAXP && x_max > x_min && y_max > y_min) {
+        if (nx >= 2 && ny >= 2 && nx <= MAXP && ny <= MAXP && nx * ny <= MAXP && x_max > x_min && y_max > y_min) {
             for (k = 0; k < nx * ny; k++) grid[k] = stage[k];
             gnx = nx; gny = ny;
             gx0 = x_min; gx1 = x_max; gy0 = y_min; gy1 = y_max;

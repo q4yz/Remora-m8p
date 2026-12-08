@@ -14,14 +14,16 @@ QEIdriver::QEIdriver(bool hasIndex) :
     hasIndex(hasIndex),
     qeiIndex(PE_13)
 {
-    this->hasIndex = true;
     this->irq = EXTI15_10_IRQn;
 
     this->init();
 
-    qeiIndex.rise(callback(this, &QEIdriver::interruptHandler));
-    //NVIC_EnableIRQ(this->irq);
-    HAL_NVIC_SetPriority(this->irq, 0, 0);
+    if (this->hasIndex)
+    {
+        qeiIndex.rise(callback(this, &QEIdriver::interruptHandler));
+        //NVIC_EnableIRQ(this->irq);
+        HAL_NVIC_SetPriority(this->irq, 0, 0);
+    }
 }
 
 
@@ -44,6 +46,8 @@ void QEIdriver::init()
 {
     printf("  Initialising hardware QEI module\n");
 
+    memset(&this->htim, 0, sizeof(this->htim));
+    memset(&this->sConfig, 0, sizeof(this->sConfig));
     this->htim.Instance = TIM1;
     this->htim.Init.Prescaler = 0;
     this->htim.Init.CounterMode = TIM_COUNTERMODE_UP;

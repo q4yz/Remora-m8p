@@ -124,11 +124,11 @@ FUNCTION(_) {
     if (!enable) {
         runaway = 0;                 /* the E-stop it caused: the operator resets */
     }
-    if (!allowed || target <= 0.0 || !READING(pv)) {
+    if (!allowed || !(target > 0.0) || !READING(pv)) {
         error = 0.0;
         approaching = 0;
         stalled = 0;
-        last_target = target;
+        last_target = READING(target) ? target : 0.0;
     } else if (pv >= target - hysteresis) {
         approaching = 0;
         stalled = 0;
@@ -177,7 +177,7 @@ FUNCTION(_) {
         reported = 0;
     }
 
-    heat_ok = allowed && !fault;
+    heat_ok = allowed && temp_ok && !fault;
     if (!heat_ok || !READING(cv_in) || cv_in <= 0.0) {
         cv_out = 0.0;
     } else {

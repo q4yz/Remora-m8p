@@ -55,7 +55,7 @@ namespace mbed
 #define CARD_UNKNOWN 4 /**< Unknown or unsupported card */
 
 #ifndef MBED_CONF_SD_TIMEOUT
-#define MBED_CONF_SD_TIMEOUT (30 * 1000) /* ms */
+#define MBED_CONF_SD_TIMEOUT (2 * 1000) /* ms */
 #endif
 
 SDIOBlockDevice::SDIOBlockDevice(PinName cardDetect) : _cardDetect(cardDetect),
@@ -188,14 +188,22 @@ int SDIOBlockDevice::read(void *buffer, bd_addr_t addr, bd_size_t size)
     // make sure card is ready
     {
         uint32_t tickstart = HAL_GetTick();
-        while (SD_GetCardState() != SD_TRANSFER_OK)
+        uint8_t state;
+        while ((state = SD_GetCardState()) == SD_TRANSFER_BUSY)
         {
             // wait until SD ready
             if ((HAL_GetTick() - tickstart) >= MBED_CONF_SD_TIMEOUT)
             {
+                SD_Abort();
                 unlock();
                 return SD_BLOCK_DEVICE_ERROR_READBLOCKS;
             }
+        }
+        if (state != SD_TRANSFER_OK)
+        {
+            SD_Abort();
+            unlock();
+            return SD_BLOCK_DEVICE_ERROR_READBLOCKS;
         }
     }
 
@@ -207,24 +215,39 @@ int SDIOBlockDevice::read(void *buffer, bd_addr_t addr, bd_size_t size)
     {
         // wait until DMA finished
         uint32_t tickstart = HAL_GetTick();
-        while (SD_DMA_ReadPending() != SD_TRANSFER_OK)
+        uint8_t state;
+        while ((state = SD_DMA_ReadPending()) == SD_TRANSFER_BUSY)
         {
             if ((HAL_GetTick() - tickstart) >= MBED_CONF_SD_TIMEOUT)
             {
+                SD_Abort();
                 unlock();
                 return SD_BLOCK_DEVICE_ERROR_READBLOCKS;
             }
         }
+        if (state != SD_TRANSFER_OK)
+        {
+            SD_Abort();
+            unlock();
+            return SD_BLOCK_DEVICE_ERROR_READBLOCKS;
+        }
         // make sure card is ready
         tickstart = HAL_GetTick();
-        while (SD_GetCardState() != SD_TRANSFER_OK)
+        while ((state = SD_GetCardState()) == SD_TRANSFER_BUSY)
         {
             // wait until SD ready
             if ((HAL_GetTick() - tickstart) >= MBED_CONF_SD_TIMEOUT)
             {
+                SD_Abort();
                 unlock();
                 return SD_BLOCK_DEVICE_ERROR_READBLOCKS;
             }
+        }
+        if (state != SD_TRANSFER_OK)
+        {
+            SD_Abort();
+            unlock();
+            return SD_BLOCK_DEVICE_ERROR_READBLOCKS;
         }
     }
     else
@@ -269,14 +292,22 @@ int SDIOBlockDevice::program(const void *buffer, bd_addr_t addr, bd_size_t size)
     // make sure card is ready
     {
         uint32_t tickstart = HAL_GetTick();
-        while (SD_GetCardState() != SD_TRANSFER_OK)
+        uint8_t state;
+        while ((state = SD_GetCardState()) == SD_TRANSFER_BUSY)
         {
             // wait until SD ready
             if ((HAL_GetTick() - tickstart) >= MBED_CONF_SD_TIMEOUT)
             {
+                SD_Abort();
                 unlock();
                 return SD_BLOCK_DEVICE_ERROR_WRITEBLOCKS;
             }
+        }
+        if (state != SD_TRANSFER_OK)
+        {
+            SD_Abort();
+            unlock();
+            return SD_BLOCK_DEVICE_ERROR_WRITEBLOCKS;
         }
     }
 
@@ -287,24 +318,39 @@ int SDIOBlockDevice::program(const void *buffer, bd_addr_t addr, bd_size_t size)
     {
         // wait until DMA finished
         uint32_t tickstart = HAL_GetTick();
-        while (SD_DMA_WritePending() != SD_TRANSFER_OK)
+        uint8_t state;
+        while ((state = SD_DMA_WritePending()) == SD_TRANSFER_BUSY)
         {
             if ((HAL_GetTick() - tickstart) >= MBED_CONF_SD_TIMEOUT)
             {
+                SD_Abort();
                 unlock();
                 return SD_BLOCK_DEVICE_ERROR_WRITEBLOCKS;
             }
         }
+        if (state != SD_TRANSFER_OK)
+        {
+            SD_Abort();
+            unlock();
+            return SD_BLOCK_DEVICE_ERROR_WRITEBLOCKS;
+        }
         // make sure card is ready
         tickstart = HAL_GetTick();
-        while (SD_GetCardState() != SD_TRANSFER_OK)
+        while ((state = SD_GetCardState()) == SD_TRANSFER_BUSY)
         {
             // wait until SD ready
             if ((HAL_GetTick() - tickstart) >= MBED_CONF_SD_TIMEOUT)
             {
+                SD_Abort();
                 unlock();
                 return SD_BLOCK_DEVICE_ERROR_WRITEBLOCKS;
             }
+        }
+        if (state != SD_TRANSFER_OK)
+        {
+            SD_Abort();
+            unlock();
+            return SD_BLOCK_DEVICE_ERROR_WRITEBLOCKS;
         }
     }
     else
@@ -352,14 +398,22 @@ int SDIOBlockDevice::trim(bd_addr_t addr, bd_size_t size)
     else
     {
         uint32_t tickstart = HAL_GetTick();
-        while (SD_GetCardState() != SD_TRANSFER_OK)
+        uint8_t state;
+        while ((state = SD_GetCardState()) == SD_TRANSFER_BUSY)
         {
             // wait until SD ready
             if ((HAL_GetTick() - tickstart) >= MBED_CONF_SD_TIMEOUT)
             {
+                SD_Abort();
                 unlock();
                 return SD_BLOCK_DEVICE_ERROR_ERASEBLOCKS;
             }
+        }
+        if (state != SD_TRANSFER_OK)
+        {
+            SD_Abort();
+            unlock();
+            return SD_BLOCK_DEVICE_ERROR_ERASEBLOCKS;
         }
     }
 

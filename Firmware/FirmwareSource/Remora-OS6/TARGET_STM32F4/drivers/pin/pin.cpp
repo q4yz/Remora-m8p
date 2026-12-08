@@ -58,6 +58,7 @@ Pin::Pin(std::string portAndPin, int dir, int modifier) :
                 break;
             case NONE:
             case PULLNONE:
+            default:
                 printf("  Setting pin as No Pull\n");
                 this->pull = GPIO_NOPULL;
                 break;
@@ -65,7 +66,7 @@ Pin::Pin(std::string portAndPin, int dir, int modifier) :
     }
     else
     {
-        this->mode = GPIO_MODE_OUTPUT_PP;
+        this->mode = (this->modifier == OPENDRAIN) ? GPIO_MODE_OUTPUT_OD : GPIO_MODE_OUTPUT_PP;
         this->pull = GPIO_NOPULL;
     }
 
@@ -81,15 +82,18 @@ void Pin::configPin()
     GPIO_TypeDef* gpios[8] ={GPIOA,GPIOB,GPIOC,GPIOD,GPIOE,GPIOF,GPIOG,GPIOH};
     
 
-    if (this->portAndPin[0] == 'P') // PXXX e.g.PA2 PC15
+    if (this->portAndPin.size() >= 4 && this->portAndPin[0] == 'P') // PXXX e.g.PA_2 PC_15
     {  
         this->portIndex     = this->portAndPin[1] - 'A';
         this->pinNumber     = this->portAndPin[3] - '0';       
-        uint16_t pin2       = this->portAndPin[4] - '0';       
 
-        if (pin2 <= 8) 
+        if (this->portAndPin.size() >= 5)
         {
-            this->pinNumber = this->pinNumber * 10 + pin2;
+            uint16_t pin2 = this->portAndPin[4] - '0';
+            if (pin2 <= 9)
+            {
+                this->pinNumber = this->pinNumber * 10 + pin2;
+            }
         }
 
         this->pin = 1 << this->pinNumber; // this is equivalent to GPIO_PIN_x definition
@@ -262,8 +266,7 @@ PwmOut* Pin::hardware_pwm()
     }
     else if (this->portIndex == 4)
     {
-        if (this->pinNumber == 5) { return new mbed::PwmOut(PE_5); }
-        if (this->pinNumber == 6) { return new mbed::PwmOut(PE_6); }
+        // PE_5 / PE_6 map to TIM9, which is used by baseThread on STM32F4
         if (this->pinNumber == 8) { return new mbed::PwmOut(PE_8); }
         if (this->pinNumber == 9) { return new mbed::PwmOut(PE_9); }
         if (this->pinNumber == 10) { return new mbed::PwmOut(PE_10); }

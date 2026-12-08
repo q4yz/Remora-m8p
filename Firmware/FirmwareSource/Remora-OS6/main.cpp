@@ -192,18 +192,35 @@ void readJsonConfig()
 {
     printf("1. Reading json configuration file\n");
 
-    // Try to mount the filesystem
-    printf("Mounting the filesystem... ");
-    fflush(stdout);
- 
-    int err = fileSystem.mount(&blockDevice);
-    printf("%s\n", (err ? "Fail :(" : "OK"));
+    // Try to mount the filesystem (retry a few times in case the card is still settling after a software reset)
+    int err = -1;
+    for (int attempt = 1; attempt <= 3; attempt++)
+    {
+        printf("Mounting the filesystem... ");
+        fflush(stdout);
+
+        err = fileSystem.mount(&blockDevice);
+        printf("%s\n", (err ? "Fail :(" : "OK"));
+        if (!err)
+        {
+            break;
+        }
+        fileSystem.unmount();
+        blockDevice.deinit();
+        if (attempt < 3)
+        {
+            wait_us(200000);
+        }
+    }
+
     if (err) {
         // reported to remora-upload over SPI, the board keeps running without modules
-        printf("ERROR: SD card not readable (%d): format it FAT32 with an MBR partition table\n", err);
+        printf("ERROR: SD card not readable (%d): power-cycle the board, or format the card FAT32 with an MBR partition table\n", err);
         sdCardError = true;
+        configError = true;
         fflush(stdout);
-     }
+        return;
+    }
 
     // Open the config file
     printf("Opening \"/fs/config.txt\"... ");
@@ -576,8 +593,10 @@ void configThreads()
     {
         thread = *it;
         
-        const char* configor = thread["Thread"];
-        uint32_t    freq = thread["Frequency"];
+        const char* configor = thread["Thread"] | "";
+        uint32_t    freq = thread["Frequency"] | 0u;
+
+        if (freq == 0) continue;
 
         if (!strcmp(configor,"Base"))
         {
@@ -630,8 +649,8 @@ void loadModules()
     {
         module = *it;
         
-        const char* thread = module["Thread"];
-        const char* type = module["Type"];
+        const char* thread = module["Thread"] | "";
+        const char* type = module["Type"] | "";
 
         if (!strcmp(thread,"Base"))
         {

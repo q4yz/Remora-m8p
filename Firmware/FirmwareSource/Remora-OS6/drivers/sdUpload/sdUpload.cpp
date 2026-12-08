@@ -60,12 +60,14 @@ void SDUpload::service()
     if (this->rebootPending && (remoraMillis() - this->rebootTick) > UPLOAD_REBOOT_MS)
     {
         printf("SD upload: rebooting\n");
+        this->blockDevice->deinit();
         NVIC_SystemReset();
     }
 
     if (this->active && (remoraMillis() - this->lastFrameTick) > UPLOAD_TIMEOUT_MS)
     {
         printf("SD upload: host timeout, rebooting\n");
+        this->blockDevice->deinit();
         NVIC_SystemReset();
     }
 }
@@ -378,12 +380,14 @@ void SDUpload::reply(uint8_t seq, uint8_t status, uint8_t error, uint8_t flags)
     reply.fileCrc = this->receivedCrc;
     reply.crc = crc32(0, (uint8_t*)&reply, SPI_BUFF_SIZE - 4);
 
-    // the TX DMA is circular, the new reply goes out with the next transfer
+    // atomic against the priority-0 NSS ISR (rearm() -> prepareTxFrame() reads ptrTxData)
     uint8_t* src = (uint8_t*)&reply;
+    __disable_irq();
     for (int i = 0; i < SPI_BUFF_SIZE; i++)
     {
         this->ptrTxData->txBuffer[i] = src[i];
     }
+    __enable_irq();
 }
 
 

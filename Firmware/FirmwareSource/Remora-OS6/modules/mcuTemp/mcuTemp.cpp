@@ -87,9 +87,13 @@ McuTemp::McuTemp(volatile int32_t &ptrTxHeader) :
     mcuTempSensorInit();
 
     bool valid;
-    this->filtered = this->read(valid);
-    mcuTemperature = this->filtered;
-    printf("MCU temperature %.1f degC%s\n", this->filtered, valid ? "" : " (implausible)");
+    float initial = this->read(valid);
+    if (valid)
+    {
+        this->filtered = initial;
+        mcuTemperature = this->filtered;
+    }
+    printf("MCU temperature %.1f degC%s\n", initial, valid ? "" : " (implausible)");
 #endif
 }
 
@@ -126,9 +130,20 @@ void McuTemp::slowUpdate()
     if (mcuShutdown) return;            // latched until reset
 
 #ifdef MCU_TEMP_SUPPORTED
-    // switched off by a thermistor read: on now, read in the next servo period (sensor start-up)
-    this->pending = mcuTempSensorReady() ? 0 : 2;
-    if (this->pending) return;
+    // switched off by a thermistor read: on now, read in the next servo period (sensor start-up).
+    // If the sensor never becomes ready (e.g. failed ADC init), still count toward sensorFault.
+    if (!mcuTempSensorReady())
+    {
+        this->pending = 2;
+        if (++this->faultCount >= MCU_TEMP_FAULT_READINGS)
+        {
+            sensorFault = true;
+            mcuShutdown = true;
+            *this->ptrTxHeader = PRU_OVERTEMP;
+        }
+        return;
+    }
+    this->pending = 0;
 #endif
 
     bool valid;
