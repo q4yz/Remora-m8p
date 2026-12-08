@@ -12,7 +12,7 @@ void createTemperature()
     printf("%s\n",comment);
 
     int pv = module["PV[i]"];
-    const char* sensor = module["Sensor"];
+    const char* sensor = module["Sensor"] | "";
 
     ptrProcessVariable[pv]  = &txData.processVariable[pv];
 

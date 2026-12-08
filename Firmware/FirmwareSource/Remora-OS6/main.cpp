@@ -112,6 +112,10 @@ bool configError = false;
 bool threadsRunning = false;
 bool configFound = false;           // config.txt as read at boot, reported to remora-upload --sync
 bool sdCardError = false;           // the SD card could not be mounted at boot (not FAT, GPT, exFAT ...)
+static bool softwareReset = false;  // this boot followed NVIC_SystemReset() (SD upload): the card was not power-cycled
+
+#define SD_MOUNT_ATTEMPTS   5               // mount tries at boot
+#define SD_MOUNT_RETRY_US   250000          // between them
 uint32_t configSize = 0;
 uint32_t configCrc = 0;
 
@@ -188,22 +192,54 @@ SDUpload sdUpload(comms, &fileSystem, &blockDevice, ptrTxData, stopThreads);
         ROUTINES
 ************************************************************************/
 
+// Release the card after a failed mount, so the next try starts it from scratch. A failed mount
+// leaves the volume registered (a second mount() is -EINVAL, a fopen() starts the card again and,
+// on the SDIO boards, can hang for good before the watchdog runs); unmount() frees it. On SDIO the
+// block device's deinit() does nothing after a failed init, SD_DeInit() puts the HAL handle back
+// to RESET: the next HAL_SD_Init() runs the full power-up and CMD0 sequence again.
+static void sdReleaseAfterFail()
+{
+    fileSystem.unmount();
+    blockDevice.deinit();
+#ifdef BOARD_SD_SDIO
+    SD_DeInit();
+#endif
+}
+
+
 void readJsonConfig()
 {
     printf("1. Reading json configuration file\n");
 
-    // Try to mount the filesystem
+    // Try to mount the filesystem. After a software reset (an SD upload restarts the board) the card
+    // was not power-cycled and the first try can fail: try again a few times
     printf("Mounting the filesystem... ");
     fflush(stdout);
- 
+
     int err = fileSystem.mount(&blockDevice);
+    for (int attempt = 1; err && attempt < SD_MOUNT_ATTEMPTS; attempt++)
+    {
+        printf("Fail (%d), retrying... ", err);
+        fflush(stdout);
+        sdReleaseAfterFail();
+        wait_us(SD_MOUNT_RETRY_US);
+        err = fileSystem.mount(&blockDevice);
+    }
     printf("%s\n", (err ? "Fail :(" : "OK"));
     if (err) {
         // reported to remora-upload over SPI, the board keeps running without modules
-        printf("ERROR: SD card not readable (%d): format it FAT32 with an MBR partition table\n", err);
+        if (softwareReset)
+            printf("ERROR: SD card not readable after a software reset (%d): power-cycle the board\n", err);
+        else
+            printf("ERROR: SD card not readable (%d): format it FAT32 with an MBR partition table\n", err);
         sdCardError = true;
+        configError = true;
+        sdReleaseAfterFail();
         fflush(stdout);
-     }
+        // no fopen(): it would start the card again, and on SDIO that can hang before the SPI link
+        // and the watchdog are up, the host then reads only 0xFF
+        return;
+    }
 
     // Open the config file
     printf("Opening \"/fs/config.txt\"... ");
@@ -576,7 +612,7 @@ void configThreads()
     {
         thread = *it;
         
-        const char* configor = thread["Thread"];
+        const char* configor = thread["Thread"] | "";
         uint32_t    freq = thread["Frequency"];
 
         if (!strcmp(configor,"Base"))
@@ -813,6 +849,11 @@ int main()
 
 #if REMORA_DEBUG && defined(BOARD_RAW_CONSOLE)
     rawConsolePuts("[raw] main\n");
+#endif
+
+#ifdef RCC_FLAG_SFTRST
+    // before debugBootInfo(), which clears the reset flags in debug builds
+    softwareReset = __HAL_RCC_GET_FLAG(RCC_FLAG_SFTRST);
 #endif
 
     comms->setStatus(false);

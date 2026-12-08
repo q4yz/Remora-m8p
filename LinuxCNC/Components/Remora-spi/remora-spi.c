@@ -612,8 +612,25 @@ This is throwing errors from axis.py for some reason...
     return 0;
 }
 
+// SPI0's chip selects GPIO8 (CE0) / GPIO7 (CE1) are driven by the kernel as GPIOs (cs-gpios in the
+// device tree, Raspberry Pi OS since kernel 5.4). Without that property they are the SPI's own pins.
+#define RPI_SPI0_CS_GPIOS	"/proc/device-tree/soc/spi@7e204000/cs-gpios"
+
 void rtapi_app_exit(void)
 {
+	if (bcm == true && access(RPI_SPI0_CS_GPIOS, F_OK) == 0)
+	{
+		// bcm2835_spi_begin() switched the chip selects to SPI0's own function (ALT0). The kernel's
+		// spidev (remora-upload at the next LinuxCNC start) toggles them as GPIOs, which a pin in ALT0
+		// no longer follows: the board is never selected and every byte reads 0xFF until the Pi
+		// reboots. Give them back as the kernel had them: outputs, high (not selected). MISO, MOSI
+		// and SCLK stay in ALT0, spidev needs them there (bcm2835_spi_end() would make them inputs)
+		bcm2835_gpio_set(RPI_GPIO_P1_24);
+		bcm2835_gpio_set(RPI_GPIO_P1_26);
+		bcm2835_gpio_fsel(RPI_GPIO_P1_24, BCM2835_GPIO_FSEL_OUTP);
+		bcm2835_gpio_fsel(RPI_GPIO_P1_26, BCM2835_GPIO_FSEL_OUTP);
+	}
+
 	if (gspi == true)
 	{
 		gspi_reset_close();
