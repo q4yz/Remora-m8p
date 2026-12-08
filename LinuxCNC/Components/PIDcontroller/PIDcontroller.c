@@ -234,31 +234,42 @@ static void compute(void *arg, long period)
         else if(setpoint < minSetpoint) setpoint = minSetpoint;
 
         input = *(pid->input);
-        error = setpoint - input;
-	    *pid->error = error;
-        dInput = input - pid->lastInput;
-        pid->outputSum += (ki * error);
+        if (maxSetpoint > 0 && !(input <= maxSetpoint))
+        {
+            // Hard safety cutoff: sensor over max_temp or NaN -> heater off immediately.
+            pid->outputSum = 0;
+            pid->lastInput = input;
+            *(pid->error) = 0;
+            *(pid->output) = 0;
+        }
+        else
+        {
+            error = setpoint - input;
+            *pid->error = error;
+            dInput = input - pid->lastInput;
+            pid->outputSum += (ki * error);
 
-        /*Add Proportional on Measurement, if P_ON_M is specified*/
-        if(!pOnE) pid->outputSum -= kp * dInput;
+            /*Add Proportional on Measurement, if P_ON_M is specified*/
+            if(!pOnE) pid->outputSum -= kp * dInput;
 
-        if(pid->outputSum > maxOutput) pid->outputSum = maxOutput;
-        else if(pid->outputSum < minOutput) pid->outputSum= minOutput;
+            if(pid->outputSum > maxOutput) pid->outputSum = maxOutput;
+            else if(pid->outputSum < minOutput) pid->outputSum= minOutput;
 
-        /*Add Proportional on Error, if P_ON_E is specified*/
-        if(pOnE) output = kp * error;
-        else output = 0;
+            /*Add Proportional on Error, if P_ON_E is specified*/
+            if(pOnE) output = kp * error;
+            else output = 0;
 
-        /*Compute Rest of PID Output*/
-        output += pid->outputSum - kd * dInput;
+            /*Compute Rest of PID Output*/
+            output += pid->outputSum - kd * dInput;
 
-        if(output > maxOutput) output = maxOutput;
-        else if(output < minOutput) output = minOutput;
-	    if (setpoint == 0) output = 0;
-	    *(pid->output) = output;
+            if(output > maxOutput) output = maxOutput;
+            else if(output < minOutput) output = minOutput;
+            if (setpoint == 0) output = 0;
+            *(pid->output) = output;
 
-        /*Remember some variables for next time*/
-        pid->lastInput = input;
+            /*Remember some variables for next time*/
+            pid->lastInput = input;
+        }
     }
     else
     {

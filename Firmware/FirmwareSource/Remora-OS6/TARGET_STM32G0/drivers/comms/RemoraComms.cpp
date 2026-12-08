@@ -134,7 +134,8 @@ void RemoraComms::init()
 
 void RemoraComms::startTransfer()
 {
-    HAL_SPI_TransmitReceive_DMA(&this->spiHandle, (uint8_t *)this->ptrTxData->txBuffer, (uint8_t *)this->spiRxBuffer.rxBuffer, SPI_BUFF_SIZE);
+    RemoraLink::prepareTxFrame(this->ptrTxData, &this->spiTxBuffer);
+    HAL_SPI_TransmitReceive_DMA(&this->spiHandle, (uint8_t *)this->spiTxBuffer.txBuffer, (uint8_t *)this->spiRxBuffer.rxBuffer, SPI_BUFF_SIZE);
 
     // HAL enables the DMA interrupts for its callbacks, they are not used and the NVIC lines stay off
     HAL_NVIC_DisableIRQ(DMA1_Channel2_3_IRQn);
@@ -174,6 +175,9 @@ void RemoraComms::rearm()
 {
     DMA1_Channel2->CCR &= ~DMA_CCR_EN;
     DMA1_Channel3->CCR &= ~DMA_CCR_EN;
+
+    // snapshot ptrTxData with byte-63 CRC-8 while TX DMA is stopped
+    RemoraLink::prepareTxFrame(this->ptrTxData, &this->spiTxBuffer);
 
     // the only way to empty the TX FIFO: reset the peripheral
     __HAL_RCC_SPI2_FORCE_RESET();

@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 #include <linux/gpio.h>
@@ -163,6 +164,46 @@ static const char* find_spi_device(void)
         }
     }
     return NULL;
+}
+
+
+// Raspberry Pi 1 - 4 (BCM2835 ... BCM2711): remora-spi drives SPI0 through its own driver and switches
+// the chip selects GPIO8 (CE0) / GPIO7 (CE1) to SPI0's own function (ALT0). spidev drives them as GPIO
+// outputs (cs-gpios in the device tree): left in ALT0 (remora-spi killed, or a version that does not
+// restore them on exit) the board is never selected and every byte reads 0xFF until the Pi reboots.
+// Put a chip select found in ALT0 back to an output, high (not selected), as the kernel set it up.
+// Nothing happens on other boards (no such device tree node) or when the pins are already GPIOs.
+#define RPI_SPI0_CS_GPIOS   "/proc/device-tree/soc/spi@7e204000/cs-gpios"
+#define RPI_FSEL_OUTPUT     1
+#define RPI_FSEL_ALT0       4
+#define RPI_GPSET0          7                   // register index (offset 0x1c)
+
+static void rpi_cs_restore(void)
+{
+    if (access(RPI_SPI0_CS_GPIOS, F_OK) != 0) return;
+
+    int fd = open("/dev/gpiomem", O_RDWR | O_SYNC);
+    if (fd < 0) return;
+    volatile uint32_t* gpio = (volatile uint32_t*)mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (gpio == MAP_FAILED) return;
+
+    const int pins[2] = { 8, 7 };
+    int fixed = 0;
+    for (int i = 0; i < 2; i++)
+    {
+        int pin = pins[i];
+        volatile uint32_t* fsel = &gpio[pin / 10];
+        int shift = (pin % 10) * 3;
+        if (((*fsel >> shift) & 7) != RPI_FSEL_ALT0) continue;
+        gpio[RPI_GPSET0] = 1u << pin;           // high before it drives: no select glitch
+        *fsel = (*fsel & ~(7u << shift)) | ((uint32_t)RPI_FSEL_OUTPUT << shift);
+        fixed++;
+    }
+    munmap((void*)gpio, 4096);
+
+    if (fixed) printf("SPI chip select GPIO8 / GPIO7 were still in their SPI function (left by remora-spi), "
+                      "set back to GPIO outputs\n");
 }
 
 
@@ -781,6 +822,7 @@ int main(int argc, char** argv)
         fprintf(stderr, "no /dev/spidev device found, enable spidev or use -d\n");
         return 1;
     }
+    if (!cs_pin) rpi_cs_restore();              // a GPIO chip select of its own (CB1) is not SPI0's
     if (spi_open(device) < 0) return 1;
     if (cs_pin && cs_open(cs_chip, cs_pin) < 0) return 1;
 

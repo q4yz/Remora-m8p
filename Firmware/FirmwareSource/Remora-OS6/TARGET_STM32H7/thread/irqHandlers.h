@@ -1,42 +1,32 @@
 #include "interrupt.h"
 
-//void TIM3_IRQHandler()
-//{
-//  if(TIM3->SR & TIM_SR_UIF) // if UIF flag is set
-//  {
-//    TIM3->SR &= ~TIM_SR_UIF; // clear UIF flag
-    
-//    Interrupt::TIM3_Wrapper();
-//  }
-//}
 
-
-void TIM3_IRQHandler()
+void TIM6_IRQHandler()
 {
-  if(TIM3->SR & TIM_SR_UIF) // if UIF flag is set
+  if(TIM6->SR & TIM_SR_UIF) // if UIF flag is set
   {
-    TIM3->SR &= ~TIM_SR_UIF; // clear UIF flag
-    
-    Interrupt::TIM3_Wrapper();
+    TIM6->SR &= ~TIM_SR_UIF; // clear UIF flag
+
+    Interrupt::TIM6_Wrapper();
   }
 }
 
-void TIM4_IRQHandler()
+void TIM7_IRQHandler()
 {
-  if(TIM4->SR & TIM_SR_UIF) // if UIF flag is set
+  if(TIM7->SR & TIM_SR_UIF) // if UIF flag is set
   {
-    TIM4->SR &= ~TIM_SR_UIF; // clear UIF flag
-    
-    Interrupt::TIM4_Wrapper();
+    TIM7->SR &= ~TIM_SR_UIF; // clear UIF flag
+
+    Interrupt::TIM7_Wrapper();
   }
 }
 
-void TIM5_IRQHandler()
+void TIM15_IRQHandler()
 {
-  if(TIM5->SR & TIM_SR_UIF) // if UIF flag is set
+  if(TIM15->SR & TIM_SR_UIF) // if UIF flag is set
   {
-    TIM5->SR &= ~TIM_SR_UIF; // clear UIF flag
-    
-    Interrupt::TIM5_Wrapper();
+    TIM15->SR &= ~TIM_SR_UIF; // clear UIF flag
+
+    Interrupt::TIM15_Wrapper();
   }
 }

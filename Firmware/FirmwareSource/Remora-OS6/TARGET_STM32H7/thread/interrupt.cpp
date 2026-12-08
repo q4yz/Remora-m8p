@@ -18,22 +18,17 @@ void Interrupt::Register(int interruptNumber, Interrupt* intThisPtr)
 	ISRVectorTable[interruptNumber] = intThisPtr;
 }
 
-//void Interrupt::TIM3_Wrapper(void)
-//{
-//	ISRVectorTable[TIM3_IRQn]->ISR_Handler();
-//}
-
-void Interrupt::TIM3_Wrapper(void)
+void Interrupt::TIM6_Wrapper(void)
 {
-	ISRVectorTable[TIM3_IRQn]->ISR_Handler();
+	ISRVectorTable[TIM6_DAC_IRQn]->ISR_Handler();
 }
 
-void Interrupt::TIM4_Wrapper(void)
+void Interrupt::TIM7_Wrapper(void)
 {
-	ISRVectorTable[TIM4_IRQn]->ISR_Handler();
+	ISRVectorTable[TIM7_IRQn]->ISR_Handler();
 }
 
-void Interrupt::TIM5_Wrapper(void)
+void Interrupt::TIM15_Wrapper(void)
 {
-	ISRVectorTable[TIM5_IRQn]->ISR_Handler();
+	ISRVectorTable[TIM15_IRQn]->ISR_Handler();
 }

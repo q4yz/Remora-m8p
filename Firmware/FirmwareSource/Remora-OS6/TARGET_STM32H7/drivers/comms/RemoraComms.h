@@ -7,10 +7,19 @@
 
 #include "stm32h7xx_hal.h"
 
-
 #include "modules/module.h"
+#include "drivers/remoraLink/RemoraLink.h"
 
-class RemoraComms : public Module
+/***********************************************************************
+    SPI slave link to the host for STM32H7 boards: the hardware side.
+
+    The frame handling (queue, torn frames, re-align, link status,
+    statistics) is RemoraLink, shared by every MCU family; this class is
+    the SPI / DMA / NSS pin part of it (LinkHardware) and the servo
+    thread module that updates the link status.
+************************************************************************/
+
+class RemoraComms : public Module, public LinkHardware, public RemoraLink
 {
     private:
 
@@ -18,52 +27,46 @@ class RemoraComms : public Module
         SPI_HandleTypeDef   spiHandle;
         DMA_HandleTypeDef   hdma_spi_tx;
         DMA_HandleTypeDef   hdma_spi_rx;
-        DMA_HandleTypeDef   hdma_memtomem_dma2_stream1;
-        HAL_StatusTypeDef   status;
 
-        uint32_t            transferCompleteFlag;
-
-        volatile rxData_t*  ptrRxData;
         volatile txData_t*  ptrTxData;
-        rxData_t            spiRxBuffer;
+        rxData_t            spiRxBuffer;        // DMA target, rewritten by every transfer (heap: AXI SRAM)
 
-        uint8_t		        noDataCount;
-        uint8_t             rejectCnt;
-        uint8_t             dataCnt;
+        bool                uploadMode;         // SD upload in progress
+        bool                initialised;        // init() ran once, re-inits (re-align) are silent
+        bool                supported;          // a SPI / NSS pair this driver knows
 
-        uint8_t             DMArxCnt;
-        uint32_t            ticksStart;
-        uint32_t            ticks;
+        GPIO_TypeDef*       nssPort;
+        uint16_t            nssMask;
+        uint32_t            cfg1;               // CFG1 / CFG2 as HAL_SPI_Init left them (rearm)
+        uint32_t            cfg2;
 
-        bool                NSS;
-        bool                resetSPI;
-
-        bool                data;
-        bool                CommsStatus;
-
-        bool                SPIdata;
-        bool                SPIdataError;
-        
         PinName             interruptPin;
         InterruptIn         slaveSelect;
-        bool                sharedSPI;
-        
+
         void NSSinterrupt(void);
+        void startTransfer(void);
+        void resetSpi(void);
 
     public:
 
         RemoraComms(volatile rxData_t*, volatile txData_t*, SPI_TypeDef*, PinName);
 
-        virtual void update(void);
+        virtual void update(void);      // servo thread
 
         void init(void);
         void start(void);
-        void SPItasks(void);
-        bool getStatus(void);
-        void setStatus(bool);
-        bool getError(void);
-        void setError(bool);
+        void SPItasks(void) { this->tasks(); }
+        void setUploadMode(bool mode) { this->uploadMode = mode; }
+        void stopDMA(void) { this->stopLink(); }
+        void restartDMA(void) { this->restartLink(); }
 
+        // LinkHardware
+        virtual uint32_t dmaRemaining(void);
+        virtual bool nssHigh(void);
+        virtual void rearm(void);
+        virtual void restart(void);
+        virtual void stop(void);
+        virtual uint32_t millis(void);
 };
 
 #endif

@@ -10,7 +10,7 @@ Copy `BUILD/MANTA8/GCC_ARM-RELEASE/firmware.bin` to the root of the **MCU** micr
 SD card (the slot next to the MCU, not the CM4 card) together with `config.txt`,
 and press reset. The BTT bootloader flashes it and renames it to `FIRMWARE.CUR`.
 
-The M8P **V2.0** uses an STM32H723 and is a different board.
+The M8P **V2.0** uses an STM32H723 and is a different board: `BTT_Manta_M8P_V2`, target `MANTA8_V2`.
 
 ## Board facts used by the firmware
 
@@ -49,8 +49,26 @@ SPI slave over jumper wires. Start with
 loadrt remora-spi SPI_clk_div=64 PRU_base_freq=40000 ...
 ```
 
-`remora-spi` drives the Raspberry Pi SPI hardware directly, so it needs a CM4
-(or another Raspberry Pi), a BTT CB1 is not supported.
+### With a BTT CB1
+
+The CB1's header pins 24 (CE0) and 22 (GPIO25) are not connected: chip select
+and reset go to free GPIOs (see `LinuxCNC/Components/Remora-spi/README.md`).
+
+| Signal | CB1 header | M8P EXP2 |
+|---|---|---|
+| MOSI | 19 (PH7) | 6 |
+| MISO | 21 (PH8) | 1 |
+| SCLK | 23 (PH6) | 2 |
+| Chip select | 15 (PC10) | 4 |
+| Reset | 13 (PC12) | 3 |
+| GND | 25 | 9 |
+
+```
+loadrt remora-spi PRU_base_freq=40000 SPI_freq=1000000 spi_cs_pin=PC10 reset_pin=PC12
+```
+
+Header pin 17 is 3.3 V, not a GPIO. On a CB1 V2.1 port C runs at 1.8 V: use
+two free 3.3 V GPIOs on another port there.
 
 ## Stepper drivers
 

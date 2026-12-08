@@ -1,0 +1,2 @@
+# mbed-os parts Remora replaces with its own copy
+mbed-os/targets/TARGET_STM/TARGET_STM32H7/analogin_device.c

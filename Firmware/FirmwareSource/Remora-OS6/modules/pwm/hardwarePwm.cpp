@@ -14,6 +14,9 @@ HardwarePWM::HardwarePWM(volatile float &ptrPwmPulseWidth, int pwmPeriod, std::s
 
     variablePeriod = false;
     safeDuty = 0;
+    ptrTempPV = nullptr;
+    minTemp = 0.0f;
+    maxTemp = 0.0f;
 
     if (pwmPeriod == 0)
     {
@@ -43,6 +46,9 @@ HardwarePWM::HardwarePWM(volatile float &ptrPwmPeriod, volatile float &ptrPwmPul
 
     variablePeriod = true;
     safeDuty = 0;
+    ptrTempPV = nullptr;
+    minTemp = 0.0f;
+    maxTemp = 0.0f;
 
     if (pwmPeriod == 0)
     {
@@ -78,7 +84,18 @@ void HardwarePWM::update()
 
     // use the safe duty while LinuxCNC is disconnected
     // (off once the safe timeout is over: a fan must not run for ever without LinuxCNC)
-    float pulseWidth = !commsLost ? *(this->ptrPwmPulseWidth) : (safeExpired ? 0.0f : this->safeDuty);
+    float pulseWidth = mcuShutdown ? 0.0f : (!commsLost ? *(this->ptrPwmPulseWidth) : (safeExpired ? 0.0f : this->safeDuty));
+
+    // Hard on-MCU thermistor range cutoff: if the paired sensor is out of [minTemp, maxTemp]
+    // (or NaN), cut heater power to 0% regardless of what SPI commands.
+    if (this->ptrTempPV != nullptr && this->maxTemp > 0.0f)
+    {
+        float temp = *(this->ptrTempPV);
+        if (!(temp >= this->minTemp && temp <= this->maxTemp))
+        {
+            pulseWidth = 0.0f;
+        }
+    }
 
     if (pulseWidth != this->pwmPulseWidth)
     {
@@ -95,6 +112,14 @@ void HardwarePWM::update()
 void HardwarePWM::setSafeDuty(float duty)
 {
     this->safeDuty = duty;
+}
+
+
+void HardwarePWM::setTempLimit(volatile float *ptrPV, float minT, float maxT)
+{
+    this->ptrTempPV = ptrPV;
+    this->minTemp = minT;
+    this->maxTemp = maxT;
 }
 
 

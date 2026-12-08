@@ -1,12 +1,14 @@
 #!/bin/sh
-# PC test of the CAN hub / node protocol logic (CanHub.cpp, CanNode.cpp) on a simulated bus.
+# PC test of the CAN hub / node protocol logic (CanHub*.cpp, CanNode*.cpp) on a simulated bus.
 # Linux / WSL with g++:  sh Firmware/Tests/can/run.sh
 cd "$(dirname "$0")"
 S=../../FirmwareSource/Remora-OS6
 D=$S/drivers/can
 B=$(mktemp -d)
 # the logic only knows CanBus (drivers/can/CanBus.h): the simulated bus and pins are in stubs/
-g++ -std=c++14 -O1 -g -Wall -Wextra -Istubs -I$D -I$S -include vector test.cpp $D/CanHub.cpp $D/CanNode.cpp \
+g++ -std=c++14 -O1 -g -Wall -Wextra -Istubs -I$D -I$S -include vector test.cpp \
+    $D/CanHub.cpp $D/CanHubConfig.cpp $D/CanHubData.cpp $D/CanHubReport.cpp \
+    $D/CanNode.cpp $D/CanNodeConfig.cpp \
     $D/NodeTmc2209.cpp $D/NodeAdxl345.cpp stubs/canNodeIoSim.cpp -o "$B"/test || { rm -rf "$B"; exit 1; }
 r=0
 for s in uuid assign two-nodes unknown lost node-reboot bad-config \

@@ -36,6 +36,7 @@ class RemoraComms : public Module, public LinkHardware, public RemoraLink
 
         volatile txData_t*  ptrTxData;
         rxData_t            spiRxBuffer;        // DMA target, rewritten by every transfer
+        txData_t            spiTxBuffer;        // DMA source snapshot with CRC-8
 
         bool                uploadMode;         // SD upload in progress
         bool                initialised;        // init() ran once, re-inits (re-align) are silent

@@ -142,7 +142,7 @@ void StepScheduler::edge(Joint& J)
             return;
         }
         uint32_t next = J.last + J.interval;
-        uint32_t lowEnd = this->now + this->pulseTicks;         // low at least a pulse long
+        uint32_t lowEnd = this->now + (this->minInterval - this->pulseTicks); // low at least a pulse long, and within maxRate
         if ((int32_t)(next - lowEnd) < 0) next = lowEnd;
         if (this->dirWaiting(J) && (int32_t)(next - J.notBefore) < 0) next = J.notBefore;
         J.next = next;
@@ -177,9 +177,10 @@ uint32_t StepScheduler::onTimer(uint32_t elapsed)
             {
                 this->rise(J);
                 risen |= 1u << i;
-                // the pulse ends below, about a pulse from now: low at least as long after that
+                // the pulse ends below, about a pulse from now: low at least as long after that,
+                // and never faster than minInterval (maxRate) during a late-interrupt catch-up
                 uint32_t next = J.last + J.interval;
-                uint32_t lowEnd = now + 2 * this->pulseTicks;
+                uint32_t lowEnd = now + this->minInterval;
                 if ((int32_t)(next - lowEnd) < 0) next = lowEnd;
                 J.next = next;
             }

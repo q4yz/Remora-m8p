@@ -123,4 +123,5 @@ the base thread.
 |---|---|---|
 | STM32G0 | Manta M8P, EBB42, EBB SB2209 | everything, built by the CI, run on hardware |
 | STM32F4 | Octopus / Octopus Pro F446 and F429 (built by the CI), SKR 2, Monster8, Robin Nano 3, Spider, Spider King | everything a hub needs: link on `RemoraLink`, step timer (TIM12), tick timer (TIM7, hub TMC2209 UART), CAN hub (bxCAN, `drivers/can/RemoraCAN`), LED chains (TIM1/2/3/4/8 + DMA stream, `drivers/ws2812`), MCU temperature, thread statistics, boot info; no USB console (no F4 CAN node); not yet run on hardware |
-| STM32F1, STM32H7, LPC176x | Robin E3, SKR Mini E3, SKR 3, SKR V1.4 | required layer only, not built by the CI |
+| STM32H7 | Manta M8P V2.0 (STM32H723, built by the CI), SKR 3 (STM32H743) | everything: link on `RemoraLink` (SPI4 / SPI1, DMA1 streams 0 / 1 through the DMAMUX), step timer (TIM24), tick timer (TIM12), CAN hub (FDCAN, `drivers/can/RemoraCAN`), LED chains (TIM1/2/3/4/8 + DMA2 stream, `drivers/ws2812`), MCU temperature (ADC3), thread statistics, boot info. D-cache off and the heap in AXI SRAM (`h7Init.cpp`): DMA reaches neither the cache nor the DTCM. mbed's H7 `analogin_device.c` is replaced (`.mbedignore`): its ADC PLL2 setting is for an 8 MHz crystal. Not yet run on hardware |
+| STM32F1, LPC176x | Robin E3, SKR Mini E3, SKR V1.4 | required layer only, not built by the CI |

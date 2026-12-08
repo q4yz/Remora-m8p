@@ -16,13 +16,22 @@ void createPWM()
     int pwmMax = module["PWM Max"];
     const char* pin = module["PWM Pin"];
 
-    const char* hardware = module["Hardware PWM"];
-    const char* variable = module["Variable Freq"];
+    const char* hardware = module["Hardware PWM"] | "False";    // optional: LinuxCNC_UI never sends it
+    const char* variable = module["Variable Freq"] | "False";
     int period_sp = module["Period SP[i]"];
     int period = module["Period us"];
     float safeDuty = module["Safe Duty"] | 0.0f;      // duty (%) while LinuxCNC is disconnected
+    int tempPv = module["Temp PV[i]"] | -1;           // optional paired thermistor PV[i] for hard thermal cutoff
+    float minTemp = module["Min Temp"] | 5.0f;
+    float maxTemp = module["Max Temp"] | 0.0f;
+    volatile float* ptrTempPV = (tempPv >= 0 && tempPv < VARIABLES && maxTemp > 0.0f)
+        ? &txData.processVariable[tempPv] : nullptr;
 
     printf("Safe duty %d%%\n", (int)safeDuty);
+    if (ptrTempPV)
+    {
+        printf("Thermal cutoff on PV[%d]: %.1f .. %.1f C\n", tempPv, minTemp, maxTemp);
+    }
 
     printf("Make PWM at pin %s\n", pin);
     
@@ -38,6 +47,7 @@ void createPWM()
 
             HardwarePWM* pwm = new HardwarePWM(*ptrSetPoint[period_sp], *ptrSetPoint[sp], period, pin);
             pwm->setSafeDuty(safeDuty);
+            pwm->setTempLimit(ptrTempPV, minTemp, maxTemp);
             servoThread->registerModule(pwm);
         }
         else
@@ -45,6 +55,7 @@ void createPWM()
             // Fixed frequency hardware PWM
             HardwarePWM* pwm = new HardwarePWM(*ptrSetPoint[sp], period, pin);
             pwm->setSafeDuty(safeDuty);
+            pwm->setTempLimit(ptrTempPV, minTemp, maxTemp);
             servoThread->registerModule(pwm);
         }
     }
@@ -55,12 +66,14 @@ void createPWM()
         {
             PWM* pwm = new PWM(*ptrSetPoint[sp], pin, pwmMax);
             pwm->setSafeDuty(safeDuty);
+            pwm->setTempLimit(ptrTempPV, minTemp, maxTemp);
             servoThread->registerModule(pwm);
         }
         else // use default value of pwmMax
         {
             PWM* pwm = new PWM(*ptrSetPoint[sp], pin);
             pwm->setSafeDuty(safeDuty);
+            pwm->setTempLimit(ptrTempPV, minTemp, maxTemp);
             servoThread->registerModule(pwm);
         }
     }
@@ -82,6 +95,9 @@ PWM::PWM(volatile float &ptrSP, std::string portAndPin) :
 	this->pwmMax = PID_PWM_MAX-1;
 	this->pwm->setMaxPwm(this->pwmMax);
 	this->safeDuty = 0;
+	this->ptrTempPV = nullptr;
+	this->minTemp = 0.0f;
+	this->maxTemp = 0.0f;
 }
 
 // use the following constructor when using 12v devices on a 24v system
@@ -96,12 +112,23 @@ PWM::PWM(volatile float &ptrSP, std::string portAndPin, int pwmMax) :
 	this->pwm = new SoftPWM(this->portAndPin);
 	this->pwm->setMaxPwm(this->pwmMax);
 	this->safeDuty = 0;
+	this->ptrTempPV = nullptr;
+	this->minTemp = 0.0f;
+	this->maxTemp = 0.0f;
 }
 
 
 void PWM::setSafeDuty(float duty)
 {
 	this->safeDuty = duty;
+}
+
+
+void PWM::setTempLimit(volatile float *ptrPV, float minT, float maxT)
+{
+	this->ptrTempPV = ptrPV;
+	this->minTemp = minT;
+	this->maxTemp = maxT;
 }
 
 
@@ -112,7 +139,18 @@ void PWM::update()
 
 	// update the speed SP, or use the safe duty while LinuxCNC is disconnected
 	// (off once the safe timeout is over: a fan must not run for ever without LinuxCNC)
-	this->SP = !commsLost ? *(this->ptrSP) : (safeExpired ? 0.0f : this->safeDuty);
+	this->SP = mcuShutdown ? 0.0f : (!commsLost ? *(this->ptrSP) : (safeExpired ? 0.0f : this->safeDuty));
+
+	// Hard on-MCU thermistor range cutoff: if the paired sensor is out of [minTemp, maxTemp]
+	// (or NaN), cut heater power to 0% regardless of what SPI commands.
+	if (this->ptrTempPV != nullptr && this->maxTemp > 0.0f)
+	{
+		float temp = *(this->ptrTempPV);
+		if (!(temp >= this->minTemp && temp <= this->maxTemp))
+		{
+			this->SP = 0.0f;
+		}
+	}
 
     // ensure SP is within range. LinuxCNC PID can have -ve command value
 	if (this->SP > 100) this->SP = 100;

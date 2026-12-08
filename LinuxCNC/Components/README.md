@@ -36,6 +36,12 @@ sudo halcompile --install ./PRUencoder/PRUencoder.c
 
 
 
+sudo halcompile --install ./Heater/heater.comp
+
+`heater` is the heater safety (min / max temperature, thermal runaway to the E-stop): see the description in [Heater/heater.comp](Heater/heater.comp).
+
+
+
 sudo halcompile --install ./NVMPG/nvmpg.c
 
 

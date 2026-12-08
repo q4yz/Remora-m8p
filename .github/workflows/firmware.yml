@@ -28,8 +28,18 @@ jobs:
         run: sh Firmware/Tests/probe/run.sh
       - name: Step scheduler
         run: sh Firmware/Tests/stepsched/run.sh
+      - name: AMS node
+        run: sh Firmware/Tests/ams/run.sh
       - name: Extruder component (flow / pressure advance)
         run: sh LinuxCNC/Components/Extruder/test/run.sh
+      - name: Joint shape component (input shaper off with the machine)
+        run: sh LinuxCNC/Components/JointShape/test/run.sh
+      - name: Heater component (min / max temperature, thermal runaway)
+        run: sh LinuxCNC/Components/Heater/test/run.sh
+      - name: Bed mesh component (realtime Z compensation)
+        run: sh LinuxCNC/Components/BedMesh/test/run.sh
+      - name: Remora SPI component (CRC-8, control loop, pgain)
+        run: sh LinuxCNC/Components/Remora-spi/test/run.sh
       - name: UART link and AVR step generator
         run: sh Firmware/Tests/avr/run.sh
 
@@ -55,7 +65,7 @@ jobs:
       fail-fast: false
       matrix:
         # names of the TARGETS table in Firmware/build.sh
-        target: [MANTA8, MANTA8_DEBUG, EBB42, EBB_SB2209, EBB_SERIAL_TEST, OCTOPUS_446, OCTOPUS_446_DEBUG, OCTOPUS_429]
+        target: [MANTA8, MANTA8_DEBUG, EBB42, EBB_SB2209, EBB_SERIAL_TEST, OCTOPUS_446, OCTOPUS_446_DEBUG, OCTOPUS_429, MANTA8_V2, MANTA8_V2_DEBUG, CREALITY_V431, MANTA8_V2_AMS]
     steps:
       - uses: actions/checkout@v4
 

@@ -1,7 +1,6 @@
 #include "mbed.h"
 #include "stm32h7xx_hal.h"
 
-#include <iostream>
 #include <stdio.h>
 
 #include "interrupt.h"
@@ -36,32 +35,38 @@ void pruTimer::startTimer(void)
 {
     uint32_t TIM_CLK;
 
-    if (this->timer == TIM3)
+    if (this->timer == TIM6)
     {
-        printf("	power on Timer 3\n\r");
-        __TIM3_CLK_ENABLE();
+        printf("	power on Timer 6\n\r");
+        __HAL_RCC_TIM6_CLK_ENABLE();
         TIM_CLK = APB1CLK;
     }
-    else if (this->timer == TIM4)
+    else if (this->timer == TIM7)
     {
-        printf("	power on Timer 4\n\r");
-        __TIM4_CLK_ENABLE();
+        printf("	power on Timer 7\n\r");
+        __HAL_RCC_TIM7_CLK_ENABLE();
         TIM_CLK = APB1CLK;
     }
-    else if (this->timer == TIM5)
+    else if (this->timer == TIM15)
     {
-        printf("	power on Timer 5\n\r");
-        __TIM5_CLK_ENABLE();
-        TIM_CLK = APB1CLK;
+        printf("	power on Timer 15\n\r");
+        __HAL_RCC_TIM15_CLK_ENABLE();
+        TIM_CLK = APB2CLK;
     }
-    /**
-    else if (this->timer == TIM11)
+    else
     {
-        printf("	power on Timer 11\n\r");
-        __TIM11_CLK_ENABLE();
-        TIM_CLK = APB1CLK;
+        printf("	Error - unsupported thread timer\n\r");
+        return;
     }
-*/
+
+    if (TIM_CLK / TIM_PSC / this->frequency > 0x10000)
+    {
+        // TIM6, TIM7 and TIM15 are 16 bit: at 40 MHz the lowest thread frequency is 610 Hz
+        printf("	Error - thread frequency %lu Hz too low for a 16 bit timer\n\r", (unsigned long)this->frequency);
+        return;
+    }
+
+
     //timer uptade frequency = TIM_CLK/(TIM_PSC+1)/(TIM_ARR + 1)
 
     this->timer->CR2 &= 0;                                            // UG used as trigg output

@@ -42,12 +42,22 @@ struct Rig
     RemoraLink link;
     Rig() : link(hw, &rxData, hw.dma.rxBuffer) { memset((void*)&rxData, 0, sizeof(rxData)); }
 
-    // the host clocks one complete frame, NSS goes high
-    void frame(int32_t header, int32_t cmd0 = 0)
+    // fill hw.dma with a frame and stamp CRC-8 (unless PRU_UPLOAD, which uses CRC-32)
+    void prepareFrame(int32_t header, int32_t cmd0 = 0)
     {
         memset(hw.dma.rxBuffer, 0xA5, SPI_BUFF_SIZE);
         hw.dma.header = header;
         hw.dma.jointFreqCmd[0] = cmd0;
+        if (header != PRU_UPLOAD)
+        {
+            hw.dma.rxBuffer[SPI_BUFF_SIZE - 1] = remoraCrc8(hw.dma.rxBuffer, SPI_BUFF_SIZE - 1);
+        }
+    }
+
+    // the host clocks one complete frame, NSS goes high
+    void frame(int32_t header, int32_t cmd0 = 0)
+    {
+        prepareFrame(header, cmd0);
         link.frameEnd();
     }
 };
@@ -290,6 +300,235 @@ static void uploadFrame()
     CHECK(rxData.header == 0);                        // never reaches rxData
 }
 
+static uint8_t refCrc8(const uint8_t* data, uint32_t len)
+{
+    uint8_t crc = 0x00;
+    for (uint32_t i = 0; i < len; i++)
+    {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++)
+        {
+            crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07) : (uint8_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
+static void crcVectors()
+{
+    const uint8_t check[] = {'1','2','3','4','5','6','7','8','9'};
+    CHECK(remoraCrc8(check, 9) == 0xF4);
+
+    uint8_t zeros[SPI_BUFF_SIZE - 1];
+    memset(zeros, 0x00, sizeof(zeros));
+    CHECK(remoraCrc8(zeros, sizeof(zeros)) == 0x00);
+
+    const uint8_t one[1] = {0x01};
+    CHECK(remoraCrc8(one, 1) == 0x07);
+
+    // verify LUT matches bitwise CRC-8/SMBUS for all 256 single-byte inputs
+    bool allMatch = true;
+    for (int v = 0; v < 256; v++)
+    {
+        uint8_t b = (uint8_t)v;
+        if (remoraCrc8(&b, 1) != refCrc8(&b, 1)) allMatch = false;
+    }
+    CHECK(allMatch);
+
+    // verify flipping any single bit in a 63-byte all-0xFF payload changes the CRC
+    uint8_t ones[SPI_BUFF_SIZE - 1];
+    memset(ones, 0xFF, sizeof(ones));
+    uint8_t baseCrc = remoraCrc8(ones, sizeof(ones));
+    CHECK(baseCrc == refCrc8(ones, sizeof(ones)));
+    bool allFlipped = true;
+    for (uint32_t i = 0; i < sizeof(ones); i++)
+    {
+        ones[i] ^= 0x01;
+        if (remoraCrc8(ones, sizeof(ones)) == baseCrc) allFlipped = false;
+        ones[i] ^= 0x01;
+    }
+    CHECK(allFlipped);
+}
+
+static void crcWriteBitflips()
+{
+    Rig r;
+    // establish known valid state in rxData
+    r.prepareFrame(PRU_WRITE, 1234);
+    r.hw.dma.setPoint[0] = 200.0f;
+    r.hw.dma.jointEnable = 0x05;
+    r.hw.dma.outputs = 0x1234;
+    r.hw.dma.rxBuffer[SPI_BUFF_SIZE - 1] = remoraCrc8(r.hw.dma.rxBuffer, SPI_BUFF_SIZE - 1);
+    r.link.frameEnd();
+    r.link.tasks();
+    CHECK(rxData.jointFreqCmd[0] == 1234);
+    CHECK(rxData.jointEnable == 0x05);
+    CHECK(r.link.dbgWrites == 1 && r.link.dbgCrcErrors == 0);
+
+    // flip 1 bit in each non-header field + CRC byte: rxData must stay completely untouched
+    const int offsets[] = {4, 35, 36, 59, 60, 61, 62, 63};
+    int expectedCrcErr = 0;
+    for (int off : offsets)
+    {
+        r.prepareFrame(PRU_WRITE, 99999);
+        r.hw.dma.setPoint[0] = 999.0f;
+        r.hw.dma.jointEnable = 0xFF;
+        r.hw.dma.outputs = 0xBEEF;
+        r.hw.dma.rxBuffer[SPI_BUFF_SIZE - 1] = remoraCrc8(r.hw.dma.rxBuffer, SPI_BUFF_SIZE - 1);
+        r.hw.dma.rxBuffer[off] ^= 0x04;
+        r.link.frameEnd();
+        r.link.tasks();
+        expectedCrcErr++;
+    }
+    CHECK(rxData.jointFreqCmd[0] == 1234);
+    CHECK(rxData.setPoint[0] == 200.0f);
+    CHECK(rxData.jointEnable == 0x05);
+    CHECK(rxData.outputs == 0x1234);
+    CHECK(r.link.dbgWrites == 1);
+    CHECK(r.link.dbgCrcErrors == (uint32_t)expectedCrcErr);
+    CHECK(r.link.dbgRejects == (uint32_t)expectedCrcErr);
+
+    // ISR-level protection while main loop is starved (tasks() not called)
+    Rig r2;
+    r2.frame(PRU_WRITE, 4321);
+    r2.link.servoUpdate();
+    CHECK(rxData.jointFreqCmd[0] == 4321);
+    CHECK(r2.link.getStatus());
+    // drain link status down to false
+    for (int i = 0; i <= DATA_ERR_MAX; i++) r2.link.servoUpdate();
+    CHECK(!r2.link.getStatus());
+    // send corrupted PRU_WRITE without calling tasks()
+    r2.prepareFrame(PRU_WRITE, 77777);
+    r2.hw.dma.rxBuffer[4] ^= 0x01;
+    r2.link.frameEnd();
+    CHECK(rxData.jointFreqCmd[0] == 4321);            // rejected in frameEnd() before copy
+    r2.link.servoUpdate();
+    CHECK(!r2.link.getStatus());                      // data flag was NOT set
+}
+
+static void crcRead()
+{
+    Rig r;
+    r.prepareFrame(PRU_READ, 99);
+    r.hw.dma.rxBuffer[SPI_BUFF_SIZE - 1] ^= 0x80;
+    r.link.frameEnd();
+    r.link.tasks();
+    CHECK(r.link.dbgReads == 0);
+    CHECK(r.link.dbgCrcErrors == 1 && r.link.dbgRejects == 1);
+    r.link.servoUpdate();
+    CHECK(!r.link.getStatus());
+
+    // valid PRU_READ recovers immediately
+    r.frame(PRU_READ, 99);
+    r.link.tasks();
+    CHECK(r.link.dbgReads == 1);
+    r.link.servoUpdate();
+    CHECK(r.link.getStatus());
+}
+
+static void crcUploadExempt()
+{
+    Rig r;
+    uint8_t buf[SPI_BUFF_SIZE];
+    memset(r.hw.dma.rxBuffer, 0x33, SPI_BUFF_SIZE);
+    r.hw.dma.header = PRU_UPLOAD;
+    r.hw.dma.rxBuffer[60] = 0xDE;
+    r.hw.dma.rxBuffer[61] = 0xAD;
+    r.hw.dma.rxBuffer[62] = 0xBE;
+    r.hw.dma.rxBuffer[63] = 0xEF;
+    // ensure byte 63 is NOT the CRC-8 of bytes 0..62
+    if (r.hw.dma.rxBuffer[63] == remoraCrc8(r.hw.dma.rxBuffer, SPI_BUFF_SIZE - 1))
+    {
+        r.hw.dma.rxBuffer[63] ^= 0x01;
+    }
+    uint8_t expected63 = r.hw.dma.rxBuffer[63];
+
+    r.link.frameEnd();
+    r.link.tasks();
+    CHECK(r.link.getUploadFrame(buf));
+    CHECK(buf[60] == 0xDE && buf[61] == 0xAD && buf[62] == 0xBE && buf[63] == expected63);
+    CHECK(r.link.dbgCrcErrors == 0 && r.link.dbgRejects == 0);
+    CHECK(rxData.header == 0);
+}
+
+static void crcRejectRealign()
+{
+    Rig r;
+    auto sendBadCrc = [&]() {
+        r.prepareFrame(PRU_WRITE, 555);
+        r.hw.dma.rxBuffer[SPI_BUFF_SIZE - 1] ^= 0x01;
+        r.link.frameEnd();
+        r.link.tasks();
+    };
+
+    for (int i = 0; i < 5; i++) sendBadCrc();
+    CHECK(!r.link.getError());
+    CHECK(r.hw.restarts == 0);
+    sendBadCrc();
+    CHECK(r.link.getError());                         // > 5 consecutive bad CRCs
+    CHECK(r.link.dbgLastBad == PRU_WRITE);
+    for (int i = 0; i < REJECT_REALIGN - 6; i++) sendBadCrc();
+    CHECK(r.hw.restarts == 1);                        // REJECT_REALIGN triggers realign()
+    CHECK(r.link.dbgCrcErrors == REJECT_REALIGN);
+    CHECK(r.link.dbgRejects == REJECT_REALIGN);
+
+    // isolated bad CRCs separated by a good frame never trigger realign()
+    Rig r2;
+    auto sendBad2 = [&]() {
+        r2.prepareFrame(PRU_WRITE, 111);
+        r2.hw.dma.rxBuffer[10] ^= 0x02;
+        r2.link.frameEnd();
+        r2.link.tasks();
+    };
+    for (int i = 0; i < REJECT_REALIGN - 1; i++) sendBad2();
+    r2.frame(PRU_READ); r2.link.tasks();
+    for (int i = 0; i < REJECT_REALIGN - 1; i++) sendBad2();
+    CHECK(r2.hw.restarts == 0);
+    CHECK(r2.link.dbgCrcErrors == 2 * (REJECT_REALIGN - 1));
+}
+
+static void prepareTxFrameTest()
+{
+    volatile txData_t src;
+    txData_t dst;
+    memset((void*)&src, 0, sizeof(src));
+    memset(&dst, 0xCC, sizeof(dst));
+
+    // PRU_DATA, PRU_ESTOP, PRU_OVERTEMP: zero byte 62, stamp CRC-8 at byte 63, do not mutate src
+    const int32_t headers[] = {PRU_DATA, PRU_ESTOP, PRU_OVERTEMP};
+    for (int32_t hdr : headers)
+    {
+        src.header = hdr;
+        src.jointFeedback[0] = 123456;
+        src.processVariable[2] = 42.5f;
+        src.inputs = 0xA55A;
+        src.spare0 = 0x77;
+        src.crc = 0x88;
+
+        RemoraLink::prepareTxFrame(&src, &dst);
+
+        CHECK(dst.header == hdr);
+        CHECK(dst.jointFeedback[0] == 123456);
+        CHECK(dst.processVariable[2] == 42.5f);
+        CHECK(dst.inputs == 0xA55A);
+        CHECK(dst.txBuffer[SPI_BUFF_SIZE - 2] == 0x00);
+        CHECK(dst.txBuffer[SPI_BUFF_SIZE - 1] == remoraCrc8(dst.txBuffer, SPI_BUFF_SIZE - 1));
+        // source must not be mutated
+        CHECK(src.spare0 == 0x77 && src.crc == 0x88);
+    }
+
+    // PRU_UPLOAD: preserve bytes 60..63 (CRC-32) untouched
+    src.header = PRU_UPLOAD;
+    src.txBuffer[60] = 0x11;
+    src.txBuffer[61] = 0x22;
+    src.txBuffer[62] = 0x33;
+    src.txBuffer[63] = 0x44;
+    RemoraLink::prepareTxFrame(&src, &dst);
+    CHECK(dst.header == PRU_UPLOAD);
+    CHECK(dst.txBuffer[60] == 0x11 && dst.txBuffer[61] == 0x22 &&
+          dst.txBuffer[62] == 0x33 && dst.txBuffer[63] == 0x44);
+}
+
 int main(int argc, char** argv)
 {
     struct { const char* name; void (*fn)(); } tests[] = {
@@ -299,6 +538,9 @@ int main(int argc, char** argv)
         {"bad-header", badHeaders}, {"reject-reset", goodFrameResetsRejects},
         {"idle-rearm", idleRearm}, {"boot", noIdleRearmAtBoot}, {"status", linkStatus},
         {"stop", stopAndRestart}, {"realign-stale", realignDropsStaleFrames}, {"upload", uploadFrame},
+        {"crc-vectors", crcVectors}, {"crc-write-bitflips", crcWriteBitflips},
+        {"crc-read", crcRead}, {"crc-upload-exempt", crcUploadExempt},
+        {"crc-reject-realign", crcRejectRealign}, {"prepare-tx-frame", prepareTxFrameTest},
     };
     for (auto& t : tests)
     {

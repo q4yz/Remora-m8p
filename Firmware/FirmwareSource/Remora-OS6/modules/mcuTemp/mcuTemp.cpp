@@ -12,6 +12,18 @@ static volatile bool warned = false;    // MCU_TEMP_WARNING reached, for the con
 static volatile bool sensorFault = false;
 
 
+// A temperature as text with one decimal ("30.7", "-12.3"), without %f: a target built without
+// float printf prints %f literally and takes a following %s from the float's bytes (a HardFault).
+static const char* degText(float t, char* buf, size_t size)
+{
+    int tenths = (int)(t * 10.0f + (t < 0.0f ? -0.5f : 0.5f));
+    const char* sign = tenths < 0 ? "-" : "";
+    if (tenths < 0) tenths = -tenths;
+    snprintf(buf, size, "%s%d.%d", sign, tenths / 10, tenths % 10);
+    return buf;
+}
+
+
 /***********************************************************************
                 MODULE CONFIGURATION AND CREATION FROM JSON
 ************************************************************************/
@@ -20,7 +32,7 @@ void startMcuTempGuard()
 {
 #ifdef MCU_TEMP_SUPPORTED
     if (guard) return;
-    printf("MCU over temperature shutdown at %.0f degC\n", MCU_TEMP_SHUTDOWN);
+    printf("MCU over temperature shutdown at %d degC\n", (int)MCU_TEMP_SHUTDOWN);
     guard = new McuTemp(txData.header);
     servoThread->registerModule(guard);
 #endif
@@ -59,13 +71,18 @@ void reportMcuTemp()
         if (sensorFault)
             printf("\nMCU SHUTDOWN: no plausible reading from the MCU temperature sensor, outputs off until reset\n");
         else
-            printf("\nMCU SHUTDOWN: MCU at %.1f degC (limit %.0f degC), outputs off until reset\n",
-                   mcuTemperature, MCU_TEMP_SHUTDOWN);
+        {
+            char t[16];
+            printf("\nMCU SHUTDOWN: MCU at %s degC (limit %d degC), outputs off until reset\n",
+                   degText(mcuTemperature, t, sizeof t), (int)MCU_TEMP_SHUTDOWN);
+        }
     }
     else if (warned && !warningReported)
     {
         warningReported = true;
-        printf("\nWARNING: MCU at %.1f degC, shutdown at %.0f degC\n", mcuTemperature, MCU_TEMP_SHUTDOWN);
+        char t[16];
+        printf("\nWARNING: MCU at %s degC, shutdown at %d degC\n",
+               degText(mcuTemperature, t, sizeof t), (int)MCU_TEMP_SHUTDOWN);
     }
 }
 
@@ -89,7 +106,8 @@ McuTemp::McuTemp(volatile int32_t &ptrTxHeader) :
     bool valid;
     this->filtered = this->read(valid);
     mcuTemperature = this->filtered;
-    printf("MCU temperature %.1f degC%s\n", this->filtered, valid ? "" : " (implausible)");
+    char t[16];
+    printf("MCU temperature %s degC%s\n", degText(this->filtered, t, sizeof t), valid ? "" : " (implausible)");
 #endif
 }
 

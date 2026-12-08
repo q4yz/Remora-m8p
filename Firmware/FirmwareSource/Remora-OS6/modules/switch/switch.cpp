@@ -10,7 +10,7 @@ void createSwitch()
     printf("%s\n",comment);
 
     const char* pin = module["Pin"];
-    const char* mode = module["Mode"];
+    const char* mode = module["Mode"] | "";
     int pv = module["PV[i]"];
     float sp = module["SP"];
 
