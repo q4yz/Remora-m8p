@@ -30,6 +30,23 @@ jobs:
         run: sh Firmware/Tests/stepsched/run.sh
       - name: Extruder component (flow / pressure advance)
         run: sh LinuxCNC/Components/Extruder/test/run.sh
+      - name: UART link and AVR step generator
+        run: sh Firmware/Tests/avr/run.sh
+
+  # the 8-bit boards: their own firmware (Firmware/FirmwareSource/Remora-AVR), avr-gcc, no mbed
+  avr:
+    name: CREALITY_V1_1 (ATmega1284P)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: avr-gcc
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-avr avr-libc binutils-avr
+      - name: Build
+        run: make -C Firmware/FirmwareSource/Remora-AVR
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-CREALITY_V1_1
+          path: Firmware/FirmwareSource/Remora-AVR/BUILD/firmware.hex
 
   firmware:
     name: ${{ matrix.target }}
@@ -99,7 +116,7 @@ jobs:
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [tests, firmware]
+    needs: [tests, firmware, avr]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -110,5 +127,7 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: out/*.bin
+          files: |
+            out/*.bin
+            out/*.hex
           generate_release_notes: true

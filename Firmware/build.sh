@@ -71,6 +71,26 @@ for t in "${TARGETS[@]}"; do
     rm -f "$log"
 done
 
+# the 8-bit boards: their own firmware with avr-gcc and make (no mbed); skipped without avr-gcc
+if [ -z "$filter" ] || [ "$filter" = "CREALITY_V1_1" ]; then
+    built=$((built + 1))
+    echo "== CREALITY_V1_1"
+    if ! command -v avr-gcc > /dev/null 2>&1; then
+        echo "   skipped: no avr-gcc (Linux / WSL: apt install gcc-avr avr-libc)"
+    elif make -s -C ../Remora-AVR > /tmp/remora-avr.log 2>&1; then
+        grep -E "Program|Data" /tmp/remora-avr.log | head -2
+        if [ "$copy" = 1 ]; then
+            mkdir -p "$BIN/ATmega1284P/CREALITY_V1_1"
+            cp ../Remora-AVR/BUILD/firmware.hex "$BIN/ATmega1284P/CREALITY_V1_1/firmware.hex"
+            echo "   -> FirmwareBin/ATmega1284P/CREALITY_V1_1/firmware.hex"
+        fi
+        [ -n "$out" ] && cp ../Remora-AVR/BUILD/firmware.hex "$out/CREALITY_V1_1.hex"
+    else
+        grep -E "error|Error" /tmp/remora-avr.log | head -10
+        failed+=("CREALITY_V1_1")
+    fi
+fi
+
 if [ "${built:-0}" = 0 ]; then
     echo "no target named '$filter'"
     exit 1
