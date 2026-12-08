@@ -211,77 +211,113 @@ void readJsonConfig()
 {
     printf("1. Reading json configuration file\n");
 
-    // Try to mount the filesystem. After a software reset (an SD upload restarts the board) the card
-    // was not power-cycled and the first try can fail: try again a few times
-    printf("Mounting the filesystem... ");
-    fflush(stdout);
-
-    int err = fileSystem.mount(&blockDevice);
-    for (int attempt = 1; err && attempt < SD_MOUNT_ATTEMPTS; attempt++)
+    for (int attempt = 1; attempt <= SD_MOUNT_ATTEMPTS; attempt++)
     {
-        printf("Fail (%d), retrying... ", err);
+        if (attempt > 1)
+        {
+            sdReleaseAfterFail();
+            wait_us(SD_MOUNT_RETRY_US);
+        }
+
+        // Try to mount the filesystem. After a software reset (an SD upload restarts the board) the card
+        // was not power-cycled and the first try can fail: try again a few times
+        printf("Mounting the filesystem... ");
         fflush(stdout);
-        sdReleaseAfterFail();
-        wait_us(SD_MOUNT_RETRY_US);
-        err = fileSystem.mount(&blockDevice);
-    }
-    printf("%s\n", (err ? "Fail :(" : "OK"));
-    if (err) {
-        // reported to remora-upload over SPI, the board keeps running without modules
-        if (softwareReset)
-            printf("ERROR: SD card not readable after a software reset (%d): power-cycle the board\n", err);
-        else
-            printf("ERROR: SD card not readable (%d): format it FAT32 with an MBR partition table\n", err);
+
+        int err = fileSystem.mount(&blockDevice);
+        printf("%s\n", (err ? "Fail :(" : "OK"));
+        if (err)
+        {
+            if (attempt < SD_MOUNT_ATTEMPTS)
+            {
+                printf("SD mount failed (%d), resetting card and retrying (%d/%d)...\n",
+                       err, attempt, SD_MOUNT_ATTEMPTS);
+                fflush(stdout);
+                continue;
+            }
+            // reported to remora-upload over SPI, the board keeps running without modules
+            if (softwareReset)
+                printf("ERROR: SD card not readable after a software reset (%d): power-cycle the board\n", err);
+            else
+                printf("ERROR: SD card not readable (%d): format it FAT32 with an MBR partition table\n", err);
+            sdCardError = true;
+            configError = true;
+            sdReleaseAfterFail();
+            fflush(stdout);
+            // no fopen(): it would start the card again, and on SDIO that can hang before the SPI link
+            // and the watchdog are up, the host then reads only 0xFF
+            return;
+        }
+
+        // Open the config file
+        printf("Opening \"/fs/config.txt\"... ");
+        fflush(stdout);
+        jsonFile = fopen("/fs/config.txt", "r");
+        printf("%s\n", (!jsonFile ? "Fail :(" : "OK"));
+
+        if (!jsonFile)
+        {
+            // keep going without modules so a config file can still be uploaded over SPI
+            configError = true;
+            return;
+        }
+
+        fseek(jsonFile, 0, SEEK_END);
+        int32_t length = ftell(jsonFile);
+        fseek(jsonFile, 0, SEEK_SET);
+
+        printf("Json config file lenght = %ld\n", (long)length);
+
+        strJson.clear();
+        if (length > 0) strJson.reserve((size_t)length + 1);
+        configFound = false;
+        configSize = 0;
+        configCrc = 0;
+
+        int c;
+        while ((c = fgetc(jsonFile)) != EOF)
+        {
+            strJson.push_back((char)c);
+#ifdef SD_UPLOAD
+            uint8_t b = (uint8_t)c;
+            configCrc = SDUpload::crc32(configCrc, &b, 1);
+            configSize++;
+#endif
+        }
+
+        bool fErr = ferror(jsonFile) != 0;
+        bool readErr = fErr || length < 0 || (int32_t)strJson.size() != length;
+
+        printf("\rClosing \"/fs/config.txt\"... ");
+        fflush(stdout);
+        fclose(jsonFile);
+        jsonFile = nullptr;
+
+        if (!readErr)
+        {
+            configFound = true;
+            return;
+        }
+
+        printf("\nSD card read failed (got %u of %ld bytes, ferror=%d)",
+               (unsigned)strJson.size(), (long)length, fErr ? 1 : 0);
+        if (attempt < SD_MOUNT_ATTEMPTS)
+        {
+            printf(", resetting card and retrying (%d/%d)...\n", attempt, SD_MOUNT_ATTEMPTS);
+            fflush(stdout);
+            continue;
+        }
+        printf(": giving up\n");
+        strJson.clear();
+        configFound = false;
+        configSize = 0;
+        configCrc = 0;
         sdCardError = true;
         configError = true;
         sdReleaseAfterFail();
         fflush(stdout);
-        // no fopen(): it would start the card again, and on SDIO that can hang before the SPI link
-        // and the watchdog are up, the host then reads only 0xFF
         return;
     }
-
-    // Open the config file
-    printf("Opening \"/fs/config.txt\"... ");
-    fflush(stdout);
-    jsonFile = fopen("/fs/config.txt", "r+");
-    printf("%s\n", (!jsonFile ? "Fail :(" : "OK"));
-
-    if (!jsonFile)
-    {
-        // keep going without modules so a config file can still be uploaded over SPI
-        configError = true;
-        return;
-    }
-
-    fseek (jsonFile, 0, SEEK_END);
-    int32_t length = ftell (jsonFile);
-    fseek (jsonFile, 0, SEEK_SET);
-
-    printf("Json config file lenght = %2d\n", length);
-
-    strJson.reserve(length+1);
-
-    configFound = true;
-    while (!feof(jsonFile)) {
-        int c = fgetc(jsonFile);
-        strJson.push_back(c);
-#ifdef SD_UPLOAD
-        // CRC of the file bytes (not the EOF pushed above), the host compares it with its copy
-        if (c != EOF) {
-            uint8_t b = (uint8_t)c;
-            configCrc = SDUpload::crc32(configCrc, &b, 1);
-            configSize++;
-        }
-#endif
-    }
-
-    // Remove comments from next line to print out the JSON config file
-    //printf("%s\n", strJson.c_str());
-
-    printf("\rClosing \"/fs/config.txt\"... ");
-    fflush(stdout);
-    fclose(jsonFile);
 }
 
 
