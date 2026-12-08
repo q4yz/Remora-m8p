@@ -703,7 +703,6 @@ int rt_peripheral_init(void)
             rtapi_print_msg(RTAPI_MSG_ERR, "No supported Raspberry Pi detected (%s), using the generic spidev driver\n",
                             dtcs[0] ? dtcs[0] : "unknown board");
         }
-        fclose(fp);
     } else {
         rtapi_print_msg(RTAPI_MSG_ERR,"Cannot open '/proc/device-tree/compatible' for read.\n");
     }
