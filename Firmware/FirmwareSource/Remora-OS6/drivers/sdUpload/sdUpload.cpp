@@ -18,6 +18,7 @@ SDUpload::SDUpload(RemoraComms* comms, FATFileSystem* fileSystem, BlockDevice* b
     this->receiving = false;
     this->fileCreated = false;
     this->rebootPending = false;
+    this->infoReplyActive = false;
     this->target[0] = '\0';
     this->fileSize = 0;
     this->expectedCrc = 0;
@@ -25,6 +26,7 @@ SDUpload::SDUpload(RemoraComms* comms, FATFileSystem* fileSystem, BlockDevice* b
     this->nextOffset = 0;
     this->lastFrameTick = 0;
     this->rebootTick = 0;
+    this->infoReplyTick = 0;
     this->bufLen = 0;
     this->configFlags = 0;
     this->configSize = 0;
@@ -55,6 +57,12 @@ void SDUpload::service()
     {
         this->lastFrameTick = remoraMillis();
         this->handleFrame(&frame);
+    }
+
+    if (this->infoReplyActive && (remoraMillis() - this->infoReplyTick) > UPLOAD_INFO_TTL_MS)
+    {
+        RemoraLink::clearTxOverride();
+        this->infoReplyActive = false;
     }
 
     if (this->rebootPending && (remoraMillis() - this->rebootTick) > UPLOAD_REBOOT_MS)
@@ -219,13 +227,14 @@ void SDUpload::handleFrame(uploadCmd_t* cmd)
 
         case UPLOAD_CMD_INFO:
         {
-            if (!this->active) this->enterUploadMode();
-
-            // reported in the offset / CRC fields, they are not used outside a transfer
+            // reported in the offset / CRC fields, they are not used outside a transfer.
+            // Answering while !active keeps the threads running (TX override in reply()),
+            // so remora-upload --sync does not need to reboot when config.txt already matches.
+            uint8_t flags = this->configFlags | (this->active ? 0 : UPLOAD_INFO_RUNNING);
             uint32_t offset = this->nextOffset, crc = this->receivedCrc;
             this->nextOffset = this->configSize;
             this->receivedCrc = this->configCrc;
-            this->reply(cmd->seq, UPLOAD_ST_OK, UPLOAD_ERR_NONE, this->configFlags);
+            this->reply(cmd->seq, UPLOAD_ST_OK, UPLOAD_ERR_NONE, flags);
             this->nextOffset = offset;
             this->receivedCrc = crc;
             break;
@@ -248,6 +257,9 @@ void SDUpload::handleFrame(uploadCmd_t* cmd)
 void SDUpload::enterUploadMode()
 {
     printf("\n## Entering SD UPLOAD mode\n");
+
+    RemoraLink::clearTxOverride();
+    this->infoReplyActive = false;
 
     // stop the threads so they don't write over the reply in the TX buffer
     if (this->onStart) this->onStart();
@@ -379,6 +391,15 @@ void SDUpload::reply(uint8_t seq, uint8_t status, uint8_t error, uint8_t flags)
     reply.nextOffset = this->nextOffset;
     reply.fileCrc = this->receivedCrc;
     reply.crc = crc32(0, (uint8_t*)&reply, SPI_BUFF_SIZE - 4);
+
+    if (!this->active)
+    {
+        // threads are still running and updating ptrTxData: send via TX override
+        RemoraLink::setTxOverride((const uint8_t*)&reply);
+        this->infoReplyActive = true;
+        this->infoReplyTick = remoraMillis();
+        return;
+    }
 
     // atomic against the priority-0 NSS ISR (rearm() -> prepareTxFrame() reads ptrTxData)
     uint8_t* src = (uint8_t*)&reply;

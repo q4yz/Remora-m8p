@@ -30,10 +30,44 @@ uint8_t remoraCrc8(const uint8_t* data, uint32_t len)
     return crc;
 }
 
+static uint32_t txOverrideBuf[SPI_BUFF_SIZE / 4];
+static volatile bool txOverrideActive = false;
+
+void RemoraLink::setTxOverride(const uint8_t* frame)
+{
+#if defined(__ARM_ARCH)
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
+#endif
+    uint8_t* dst = (uint8_t*)txOverrideBuf;
+    for (int i = 0; i < SPI_BUFF_SIZE; i++)
+    {
+        dst[i] = frame[i];
+    }
+    txOverrideActive = true;
+#if defined(__ARM_ARCH)
+    __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
+#endif
+}
+
+void RemoraLink::clearTxOverride(void)
+{
+    txOverrideActive = false;
+}
+
 void RemoraLink::prepareTxFrame(const volatile txData_t* src, txData_t* dst)
 {
-    const volatile uint32_t* s = (const volatile uint32_t*)src->txBuffer;
     uint32_t* d = (uint32_t*)dst->txBuffer;
+    if (txOverrideActive)
+    {
+        for (int i = 0; i < SPI_BUFF_SIZE / 4; i++)
+        {
+            d[i] = txOverrideBuf[i];
+        }
+        return;
+    }
+
+    const volatile uint32_t* s = (const volatile uint32_t*)src->txBuffer;
     for (int i = 0; i < SPI_BUFF_SIZE / 4; i++)
     {
         d[i] = s[i];
@@ -117,6 +151,7 @@ void RemoraLink::frameEnd()
             }
             else if (this->isrFrame.header == PRU_WRITE)
             {
+                txOverrideActive = false;
                 volatile uint32_t* dst = (volatile uint32_t*)this->ptrRxData->rxBuffer;
                 for (int i = 0; i < SPI_BUFF_SIZE / 4; i++)
                 {
@@ -126,6 +161,7 @@ void RemoraLink::frameEnd()
             }
             else
             {
+                txOverrideActive = false;
                 this->data = true;
             }
         }

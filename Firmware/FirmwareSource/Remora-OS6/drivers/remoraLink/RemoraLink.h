@@ -105,6 +105,10 @@ class RemoraLink
 
         // snapshot ptrTxData into a DMA source buffer and stamp byte-63 CRC-8 (unless PRU_UPLOAD)
         static void prepareTxFrame(const volatile txData_t* src, txData_t* dst);
+        // temporary 64-byte TX reply override (e.g. UPLOAD_CMD_INFO while threads keep running);
+        // automatically cleared on the next valid PRU_READ / PRU_WRITE frame
+        static void setTxOverride(const uint8_t* frame);
+        static void clearTxOverride(void);
 
         // link statistics, printed by main() while the link is down (REMORA_DEBUG)
         volatile uint32_t   dbgFrames;          // frames taken from the queue
