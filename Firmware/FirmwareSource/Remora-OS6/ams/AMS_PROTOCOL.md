@@ -134,7 +134,7 @@ with `-D REMORA_AMS_NODE=1`; the link is `AMS_LINK_TX` / `AMS_LINK_RX` from
 | Build (`Firmware/build.sh`) | Board | Link | Binary |
 |---|---|---|---|
 | `CREALITY_V431` | Creality V4.3.1 (Ender-3 V2 Neo, STM32F103RE / GD32F303RE) | USB (CH340, USART1 PA9 / PA10): `/dev/ttyUSB0` | `FirmwareBin/STM32F103/CREALITY_V431_AMS/firmware.bin` |
-| `MANTA8_V2_AMS` | BTT Manta M8P V2.0 | console UART PE8 (TX) / PE7 (RX) on EXP2 / EXP1, a USB-serial adapter | `FirmwareBin/STM32H723/BTT_MANTA_M8P_V2_AMS/firmware.bin` |
+| `MANTA8_V2_AMS` | BTT Manta M8P V2.0 | UART7 PE8 (TX) / PE7 (RX) on EXP2 / EXP1, a USB-serial adapter (`AMS_LINK_TX` / `RX`; the console is PA9 / PA10) | `FirmwareBin/STM32H723/BTT_MANTA_M8P_V2_AMS/firmware.bin` |
 
 Creality V4.3.1: copy `firmware.bin` to the SD card **under a name it has never
 had on this board** (the bootloader skips a file name it already flashed, e.g.

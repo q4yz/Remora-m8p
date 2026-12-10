@@ -44,6 +44,12 @@
     { "PA_11", "USB" },          { "PA_12", "USB" }, \
     { "PA_13", "SWD" },          { "PA_14", "SWD" }, \
     { "PH_0",  "25 MHz crystal" }, { "PH_1", "25 MHz crystal" }, \
-    { "PE_8",  "console UART (TX, EXP2 pin 7)" }, { "PE_7", "console UART (RX, EXP1 pin 1)" },
+    { "PA_9",  "console UART (USART1 TX, to the core board's UART / TFT header)" }, \
+    { "PA_10", "console UART (USART1 RX, from the core board's UART / TFT header)" },
+
+// The AMS node build keeps its host link on UART7, EXP2 pin 7 (PE8, TX) / EXP1 pin 1 (PE7, RX),
+// a USB-serial adapter; the console (PA9 / PA10) goes to the core board
+#define AMS_LINK_TX             PE_8
+#define AMS_LINK_RX             PE_7
 
 #endif

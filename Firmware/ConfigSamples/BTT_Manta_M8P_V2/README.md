@@ -8,7 +8,8 @@ bash Firmware/build.sh MANTA8_V2
 
 The binary is in `Firmware/FirmwareBin/STM32H723/BTT_MANTA_M8P_V2/firmware.bin`
 (`BTT_MANTA_M8P_V2_DEBUG`: the same with the debug console output;
-`BTT_MANTA_M8P_V2_SPI_HEADER`: the link on the "SPI" header instead of EXP2, see below). Copy it to
+`BTT_MANTA_M8P_V2_SPI_HEADER`: the link on the "SPI" header instead of EXP2, see below,
+`BTT_MANTA_M8P_V2_SPI_HEADER_DEBUG` the same with the debug output). Copy it to
 the root of the **MCU** micro SD card (the slot next to the MCU, not the CM4
 card) together with `config.txt`, and press reset. The BTT bootloader flashes it
 and renames it to `FIRMWARE.CUR`.
@@ -27,7 +28,7 @@ scope before the first move.
 | Bootloader | 128 KiB, application at `0x08020000` |
 | MCU SD card | SPI2 PB13 / PB14 / PB15, CS PB12 (its own bus) |
 | Remora SPI link | SPI4 on the EXP2 header, NSS PE11 |
-| Debug console | UART7, 115200 baud: TX EXP2 pin 7 (PE8), RX EXP1 pin 1 (PE7) |
+| Debug console | USART1, 115200 baud: TX PA9, RX PA10 — on the board wired to the core board's UART (a CB1: `/dev/ttyS0`; stop `serial-getty@ttyS0` first) and on the TFT header |
 | CAN | FDCAN1 PD0 (RX) / PD1 (TX), on-board transceiver, 25 MHz kernel clock |
 | Thread timers | base TIM6, servo TIM7; step timer TIM24, TMC UART tick TIM12, mbed microsecond ticker TIM5 |
 | Memory | data cache off, heap in AXI SRAM: every DMA buffer is reachable by DMA1 / DMA2 |
