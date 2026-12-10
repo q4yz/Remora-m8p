@@ -11,6 +11,9 @@
     - SPI4 with hardware NSS on PE11 (SCK PE12, MISO PE13, MOSI PE14, AF5):
       BTT Manta M8P V2.0, the EXP2 header pins 4, 2, 1 and 6 (the same
       header pins as SPI2 on the M8P V1);
+    - SPI3 with hardware NSS on PA15 (SCK PC10, MISO PC11, MOSI PC12, AF6):
+      the M8P V2.0's own "SPI" header next to the core board socket
+      (build MANTA8_V2_SPI_HEADER);
     - SPI1 with hardware NSS on PA4 (SCK PA5, MISO PA6, MOSI PA7, AF5): SKR 3.
 
     Both DMA streams (DMA1 stream 0 RX, stream 1 TX, connected through the
@@ -49,6 +52,13 @@ RemoraComms::RemoraComms(volatile rxData_t* ptrRxData, volatile txData_t* ptrTxD
         nssIrq = EXTI15_10_IRQn;
         this->supported = true;
     }
+    else if (this->spiType == SPI3 && this->interruptPin == PA_15)
+    {
+        this->nssPort = GPIOA;
+        this->nssMask = GPIO_PIN_15;
+        nssIrq = EXTI15_10_IRQn;
+        this->supported = true;
+    }
     else if (this->spiType == SPI1 && this->interruptPin == PA_4)
     {
         this->nssPort = GPIOA;
@@ -58,7 +68,7 @@ RemoraComms::RemoraComms(volatile rxData_t* ptrRxData, volatile txData_t* ptrTxD
     }
     else
     {
-        printf("Error - STM32H7 Remora comms supports SPI4 with NSS on PE_11 or SPI1 with NSS on PA_4\n");
+        printf("Error - STM32H7 Remora comms supports SPI4 with NSS on PE_11, SPI3 with NSS on PA_15 or SPI1 with NSS on PA_4\n");
         return;
     }
 
@@ -104,6 +114,21 @@ void RemoraComms::init()
         HAL_GPIO_Init(GPIOE, &GPIO_InitStruct);
         __HAL_RCC_SPI4_CLK_ENABLE();
     }
+    else if (this->spiType == SPI3)
+    {
+        if (verbose) printf("Initialising SPI3 slave\n");
+        __HAL_RCC_GPIOA_CLK_ENABLE();
+        __HAL_RCC_GPIOC_CLK_ENABLE();
+        // PA15 SPI3_NSS (JTDI after reset, unused: SWD stays on PA13 / PA14)
+        GPIO_InitStruct.Pin = GPIO_PIN_15;
+        GPIO_InitStruct.Alternate = GPIO_AF6_SPI3;
+        HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+        // PC10 SPI3_SCK, PC11 SPI3_MISO, PC12 SPI3_MOSI
+        GPIO_InitStruct.Pin = GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_12;
+        HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+        // kernel clock: SPI123 runs on PLL1Q (100 MHz, system_clock.c), its reset default
+        __HAL_RCC_SPI3_CLK_ENABLE();
+    }
     else
     {
         if (verbose) printf("Initialising SPI1 slave\n");
@@ -146,7 +171,8 @@ void RemoraComms::init()
     __HAL_RCC_DMA1_CLK_ENABLE();
 
     this->hdma_spi_tx.Instance                 = TX_STREAM;
-    this->hdma_spi_tx.Init.Request             = this->spiType == SPI4 ? DMA_REQUEST_SPI4_TX : DMA_REQUEST_SPI1_TX;
+    this->hdma_spi_tx.Init.Request             = this->spiType == SPI4 ? DMA_REQUEST_SPI4_TX
+                                               : this->spiType == SPI3 ? DMA_REQUEST_SPI3_TX : DMA_REQUEST_SPI1_TX;
     this->hdma_spi_tx.Init.Direction           = DMA_MEMORY_TO_PERIPH;
     this->hdma_spi_tx.Init.PeriphInc           = DMA_PINC_DISABLE;
     this->hdma_spi_tx.Init.MemInc              = DMA_MINC_ENABLE;
@@ -160,7 +186,8 @@ void RemoraComms::init()
     __HAL_LINKDMA(&this->spiHandle, hdmatx, this->hdma_spi_tx);
 
     this->hdma_spi_rx.Instance                 = RX_STREAM;
-    this->hdma_spi_rx.Init.Request             = this->spiType == SPI4 ? DMA_REQUEST_SPI4_RX : DMA_REQUEST_SPI1_RX;
+    this->hdma_spi_rx.Init.Request             = this->spiType == SPI4 ? DMA_REQUEST_SPI4_RX
+                                               : this->spiType == SPI3 ? DMA_REQUEST_SPI3_RX : DMA_REQUEST_SPI1_RX;
     this->hdma_spi_rx.Init.Direction           = DMA_PERIPH_TO_MEMORY;
     this->hdma_spi_rx.Init.PeriphInc           = DMA_PINC_DISABLE;
     this->hdma_spi_rx.Init.MemInc              = DMA_MINC_ENABLE;
@@ -220,6 +247,11 @@ void RemoraComms::resetSpi()
     {
         __HAL_RCC_SPI4_FORCE_RESET();
         __HAL_RCC_SPI4_RELEASE_RESET();
+    }
+    else if (this->spiType == SPI3)
+    {
+        __HAL_RCC_SPI3_FORCE_RESET();
+        __HAL_RCC_SPI3_RELEASE_RESET();
     }
     else
     {

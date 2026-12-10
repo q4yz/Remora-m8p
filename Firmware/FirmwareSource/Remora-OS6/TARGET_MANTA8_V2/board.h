@@ -12,7 +12,20 @@
 #define BOARD_NAME              "BTT Manta M8P V2.0"
 
 #define BOARD_SD_SPI_PINS       PB_15, PB_14, PB_13, PB_12  // SD card (SPI2, its own bus): mosi, miso, sclk, cs
-#define BOARD_LINK_SPI          , SPI4, PE_11              // SPI link to the host on EXP2: SPI, slave select pin
+// SPI link to the host: SPI, slave select pin. Default on EXP2 (SPI4); the build
+// MANTA8_V2_SPI_HEADER (-D BOARD_LINK_SPI_HEADER=1) takes it on the board's "SPI" header next to
+// the core board socket instead (SPI3: CS PA15, SCK PC10, MISO PC11, MOSI PC12)
+#if BOARD_LINK_SPI_HEADER
+#define BOARD_LINK_SPI          , SPI3, PA_15
+#define BOARD_LINK_PINS \
+    { "PA_15", "SPI link to the CM4 / Pi (CS, SPI header)" },   { "PC_10", "SPI link to the CM4 / Pi (SCK, SPI header)" }, \
+    { "PC_11", "SPI link to the CM4 / Pi (MISO, SPI header)" }, { "PC_12", "SPI link to the CM4 / Pi (MOSI, SPI header)" },
+#else
+#define BOARD_LINK_SPI          , SPI4, PE_11
+#define BOARD_LINK_PINS \
+    { "PE_11", "SPI link to the CM4 / Pi (CS, EXP2 pin 4)" },   { "PE_12", "SPI link to the CM4 / Pi (SCK, EXP2 pin 2)" }, \
+    { "PE_13", "SPI link to the CM4 / Pi (MISO, EXP2 pin 1)" }, { "PE_14", "SPI link to the CM4 / Pi (MOSI, EXP2 pin 6)" },
+#endif
 
 // config.txt upload over the SPI link while LinuxCNC is offline (drivers/sdUpload)
 #define BOARD_SD_UPLOAD
@@ -25,8 +38,7 @@
 // driver already drives, or break the firmware's own link and console. config.txt is refused when
 // a module names one.
 #define BOARD_RESERVED_PINS \
-    { "PE_11", "SPI link to the CM4 / Pi (CS, EXP2 pin 4)" },   { "PE_12", "SPI link to the CM4 / Pi (SCK, EXP2 pin 2)" }, \
-    { "PE_13", "SPI link to the CM4 / Pi (MISO, EXP2 pin 1)" }, { "PE_14", "SPI link to the CM4 / Pi (MOSI, EXP2 pin 6)" }, \
+    BOARD_LINK_PINS \
     { "PD_0",  "CAN transceiver (RX)" },  { "PD_1", "CAN transceiver (TX)" }, \
     { "PB_12", "SD card (CS)" }, { "PB_13", "SD card (SCK)" }, { "PB_14", "SD card (MISO)" }, { "PB_15", "SD card (MOSI)" }, \
     { "PA_11", "USB" },          { "PA_12", "USB" }, \

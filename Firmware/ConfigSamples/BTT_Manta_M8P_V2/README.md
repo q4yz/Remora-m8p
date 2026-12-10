@@ -7,7 +7,8 @@ bash Firmware/build.sh MANTA8_V2
 ```
 
 The binary is in `Firmware/FirmwareBin/STM32H723/BTT_MANTA_M8P_V2/firmware.bin`
-(`BTT_MANTA_M8P_V2_DEBUG`: the same with the debug console output). Copy it to
+(`BTT_MANTA_M8P_V2_DEBUG`: the same with the debug console output;
+`BTT_MANTA_M8P_V2_SPI_HEADER`: the link on the "SPI" header instead of EXP2, see below). Copy it to
 the root of the **MCU** micro SD card (the slot next to the MCU, not the CM4
 card) together with `config.txt`, and press reset. The BTT bootloader flashes it
 and renames it to `FIRMWARE.CUR`.
@@ -73,6 +74,26 @@ loadrt remora-spi PRU_base_freq=40000 SPI_freq=1000000 spi_cs_pin=PC10 reset_pin
 
 Header pin 17 is 3.3 V, not a GPIO. On a CB1 V2.1 port C runs at 1.8 V: use
 two free 3.3 V GPIOs on another port there.
+
+### Link on the "SPI" header instead of EXP2
+
+Firmware target `MANTA8_V2_SPI_HEADER` (`FirmwareBin/STM32H723/BTT_MANTA_M8P_V2_SPI_HEADER/firmware.bin`)
+takes the link on the board's 8-pin "SPI" header next to the core board socket
+(SPI3) and leaves EXP2 free. Same host side: the Pi's SPI0.
+
+| Signal | CM4 40-pin header | M8P SPI header | MCU pin |
+|---|---|---|---|
+| MOSI (GPIO10) | 19 | PC12 | PC12 (SPI3 MOSI) |
+| MISO (GPIO9) | 21 | PC11 | PC11 (SPI3 MISO) |
+| SCLK (GPIO11) | 23 | PC10 | PC10 (SPI3 SCK) |
+| CE0 (GPIO8) | 24 | PA15 | PA15 (SPI3 NSS) |
+| GND | 25 | GND | GND |
+
+The header has no spare pin for the reset: wire GPIO25 to another free pin and
+put that pin in `config.txt`'s "Reset Pin" (`board_reset_pin` in LinuxCNC_UI),
+e.g. PE15 (EXP2 pin 3, free with this build), PD15 (RGB header) or PD13 / PD12
+(probe header). With this build PA15 / PC10 / PC11 / PC12 are reserved and
+PE11 ... PE14 are free.
 
 ## Stepper drivers
 
