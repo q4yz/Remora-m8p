@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <cerrno>
 #include <string> 
 #include "FATFileSystem.h"
+#include "crumb.h"
 
 #include "configuration.h"                  // with the board's board.h and its family's family.h
 
@@ -889,6 +890,8 @@ int main()
     enum State currentState;
     enum State prevState;
 
+    crumb("main");
+
 #if REMORA_DEBUG && defined(BOARD_RAW_CONSOLE)
     rawConsolePuts("[raw] main\n");
 #endif
@@ -903,6 +906,7 @@ int main()
     currentState = ST_SETUP;
     prevState = ST_RESET;
 
+    crumb("main: first printf next");
     printf("\nRemora PRU - Programmable Realtime Unit \n");
     printf("\n Mbed-OS6 \n");
     printf("\n Remora-spi Driver \n");

@@ -2,6 +2,7 @@
 #include "RemoraComms.h"
 
 #include "stm32h7xx_hal.h"
+#include "crumb.h"
 
 /***********************************************************************
     SPI slave link to the host for STM32H7 boards, the hardware side of
@@ -42,6 +43,7 @@ RemoraComms::RemoraComms(volatile rxData_t* ptrRxData, volatile txData_t* ptrTxD
     interruptPin(interruptPin),
     slaveSelect(interruptPin)
 {
+    crumb("RemoraComms constructor");
     this->spiHandle.Instance = this->spiType;
 
     IRQn_Type nssIrq = EXTI15_10_IRQn;
@@ -76,6 +78,7 @@ RemoraComms::RemoraComms(volatile rxData_t* ptrRxData, volatile txData_t* ptrTxD
     // rxData there, and a thread must not run in the middle of rearm()
     slaveSelect.rise(callback(this, &RemoraComms::NSSinterrupt));
     HAL_NVIC_SetPriority(nssIrq, 0, 0);
+    crumb("RemoraComms constructor done");
 }
 
 
