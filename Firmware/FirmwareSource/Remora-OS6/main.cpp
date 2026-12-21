@@ -84,7 +84,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "CanHub.h"
 #endif
 #include "switch.h"
-#include "analogIn.h"
+#include "modules/analogIn/analogIn.h"
 #include "temperature.h"
 #include "tmc.h"
 #include "qei.h"
