@@ -84,6 +84,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "CanHub.h"
 #endif
 #include "switch.h"
+#include "analogIn.h"
 #include "temperature.h"
 #include "tmc.h"
 #include "qei.h"
@@ -760,6 +761,10 @@ void loadModules()
             else if (!strcmp(type,"Temperature"))
             { 
                 createTemperature();
+            }
+            else if (!strcmp(type,"Analog In"))
+            {
+                createAnalogIn();
             }
             else if (!strcmp(type,"MCU Temperature"))
             {
