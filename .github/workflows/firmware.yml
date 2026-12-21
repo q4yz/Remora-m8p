@@ -28,8 +28,10 @@ jobs:
         run: sh Firmware/Tests/probe/run.sh
       - name: Step scheduler
         run: sh Firmware/Tests/stepsched/run.sh
-      - name: AMS node
-        run: sh Firmware/Tests/ams/run.sh
+      - name: IO board component (SLIP/CRC8 node protocol)
+        run: sh LinuxCNC/Components/IoBoard/test/run.sh
+      - name: AMS feed component (feed-forward / buffer trim)
+        run: sh LinuxCNC/Components/AmsFeed/test/run.sh
       - name: Extruder component (flow / pressure advance)
         run: sh LinuxCNC/Components/Extruder/test/run.sh
       - name: Joint shape component (input shaper off with the machine)

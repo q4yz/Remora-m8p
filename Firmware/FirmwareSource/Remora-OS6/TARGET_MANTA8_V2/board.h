@@ -49,7 +49,7 @@
 
 // The AMS node build keeps its host link on UART7, EXP2 pin 7 (PE8, TX) / EXP1 pin 1 (PE7, RX),
 // a USB-serial adapter; the console (PA9 / PA10) goes to the core board
-#define AMS_LINK_TX             PE_8
-#define AMS_LINK_RX             PE_7
+#define NODE_LINK_TX            PE_8
+#define NODE_LINK_RX            PE_7
 
 #endif

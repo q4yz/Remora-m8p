@@ -46,7 +46,7 @@ TARGETS=(
     # AMS nodes (ams/AMS_PROTOCOL.md): a filament changer driven by the host over a UART.
     # Creality V4.3.1 (STM32F103RE, Ender-3 V2 Neo), and the Manta M8P V2 on its console UART
     "CREALITY_V431|CREALITY_V431||BUILD/CREALITY_V431|STM32F103/CREALITY_V431_AMS"
-    "MANTA8_V2_AMS|MANTA8_V2|-D REMORA_AMS_NODE=1|BUILD/MANTA8_V2_AMS|STM32H723/BTT_MANTA_M8P_V2_AMS"
+    "MANTA8_V2_AMS|MANTA8_V2|-D REMORA_SERIAL_NODE=1|BUILD/MANTA8_V2_AMS|STM32H723/BTT_MANTA_M8P_V2_AMS"
 )
 
 failed=()
@@ -71,8 +71,8 @@ for t in "${TARGETS[@]}"; do
         [ -n "$out" ] && cp "$build/firmware.bin" "$out/$name.bin"
     else
         # compiler errors, else the end of the log (an mbed CLI or Python error has no "error:")
-        if grep -qE "\[Error\]|error:" "$log"; then
-            grep -E "\[Error\]|error:" "$log" | head -10
+        if grep -qE "\[Error\]|error:|undefined reference" "$log"; then
+            grep -E "\[Error\]|error:|undefined reference" "$log" | head -20
         else
             tail -30 "$log"
         fi

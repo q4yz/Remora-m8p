@@ -30,7 +30,8 @@ static inline uint32_t apb1TimerHz(void)
 #define TICK_IRQ                TIM7_IRQn
 #define TICK_CLK_ENABLE()       __HAL_RCC_TIM7_CLK_ENABLE()
 #define TICK_TIMER_HZ()         apb1TimerHz()
-#define REMORA_HAS_TICK_TIMER       // tickTimer.h: the AMS node's step tick (TIM7)
+#define REMORA_HAS_TICK_TIMER       // tickTimer.h: the serial node's step tick (TIM7)
+#define REMORA_HAS_NODE_IO          // canNodeIo.h: GPIO / ADC by pin byte
 #endif
 
 #endif

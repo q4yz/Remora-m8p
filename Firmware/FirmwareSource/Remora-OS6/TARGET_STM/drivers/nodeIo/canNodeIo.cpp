@@ -159,10 +159,18 @@ void canIoSetOutput(uint8_t pin, bool output)
 {
     GPIO_TypeDef* port = portOf(pin);
     if (!port) return;
-    uint32_t shift = 2u * CAN_PIN_NUMBER(pin);
+    uint32_t num = CAN_PIN_NUMBER(pin);
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
+#ifdef TARGET_STM32F1
+    volatile uint32_t* cr = (num < 8u) ? &port->CRL : &port->CRH;
+    uint32_t shift = 4u * (num & 7u);
+    /* 0x2 = 2 MHz output push-pull, 0x8 = input with pull-up/pull-down */
+    *cr = (*cr & ~(0xFu << shift)) | ((output ? 0x2u : 0x8u) << shift);
+#else
+    uint32_t shift = 2u * num;
     port->MODER = (port->MODER & ~(3u << shift)) | ((output ? 1u : 0u) << shift);     // 01 output, 00 input
+#endif
     __set_PRIMASK(primask);
 }
 
