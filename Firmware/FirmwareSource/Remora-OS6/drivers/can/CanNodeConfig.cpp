@@ -86,7 +86,7 @@ static int modulePins(const canNodeModule_t& m, uint8_t pins[MODULE_PINS_MAX])
         return 4;
     }
     if (m.type == MODULE_IMPACT) return 0;  // no pin, the accelerometer's samples
-    if (m.type != MODULE_STEPGEN) return 1;
+    if (m.type != MODULE_STEPGEN && m.type != MODULE_POS_MOTOR) return 1;
     pins[1] = m.dirPin;
     if (m.enablePin == CAN_PIN_NONE) return 2;
     pins[2] = m.enablePin;
@@ -111,6 +111,10 @@ uint8_t CanNode::checkModule(const canFrame_t& frame, canNodeModule_t& m)
     else if (m.type == MODULE_STEPGEN)
     {
         if (m.bit >= CAN_NODE_JOINTS) return CFG_ERR_JOINT;
+    }
+    else if (m.type == MODULE_POS_MOTOR)
+    {
+        if (m.bit >= CAN_NODE_POS_MOTORS) return CFG_ERR_JOINT;
     }
     else if (m.type == MODULE_TMC2209)
     {
@@ -206,7 +210,14 @@ uint8_t CanNode::checkModule(const canFrame_t& frame, canNodeModule_t& m)
         bool sameChain = p.type == MODULE_RGB && m.type == MODULE_RGB && p.pin == m.pin;   // checked above
         for (int k = 0; k < count && !sameChain; k++)
         {
-            for (int l = 0; l < n; l++) if (used[l] == pins[k]) { m.pin = pins[k]; return CFG_ERR_PIN_USED; }
+            for (int l = 0; l < n; l++)
+            {
+                if (used[l] != pins[k]) continue;
+                // Multiple position-target motors may share one enable pin (e.g. Creality V4.3.1 PC_3)
+                bool sharedEnable = (p.type == MODULE_POS_MOTOR && m.type == MODULE_POS_MOTOR &&
+                                     k == 2 && l == 2);
+                if (!sharedEnable) { m.pin = pins[k]; return CFG_ERR_PIN_USED; }
+            }
         }
         // the impact output is a local input bit like a digital input's
         bool pInput = (p.type == MODULE_DIGITAL_PIN && !(p.flags & DPIN_OUTPUT)) || p.type == MODULE_IMPACT;
@@ -214,7 +225,7 @@ uint8_t CanNode::checkModule(const canFrame_t& frame, canNodeModule_t& m)
         if (p.type != m.type && pInput && mInput && p.bit == m.bit) return CFG_ERR_BIT;
         if (p.type != m.type || p.bit != m.bit || m.type == MODULE_TMC2209 || m.type == MODULE_ACCEL ||
             m.type == MODULE_IMPACT) continue;
-        if (m.type == MODULE_STEPGEN) return CFG_ERR_JOINT;
+        if (m.type == MODULE_STEPGEN || m.type == MODULE_POS_MOTOR) return CFG_ERR_JOINT;
         if (m.type == MODULE_ANALOG_IN || m.type == MODULE_PWM || m.type == MODULE_RGB) return CFG_ERR_VALUE;
         if ((p.flags & DPIN_OUTPUT) == (m.flags & DPIN_OUTPUT)) return CFG_ERR_BIT;
     }
@@ -469,6 +480,39 @@ void CanNode::applyConfig()
             if (m.bit + 1 > this->jointCount) this->jointCount = (uint8_t)(m.bit + 1);
             continue;
         }
+        if (m.type == MODULE_POS_MOTOR)
+        {
+            bool enHigh = (m.flags & POS_FLAG_EN_HIGH) != 0;
+            canIoConfigure(m.pin, true, DPIN_MOD_NONE, false);
+            canIoConfigure(m.dirPin, true, DPIN_MOD_NONE, false);
+            if (m.enablePin != CAN_PIN_NONE) canIoConfigure(m.enablePin, true, DPIN_MOD_NONE, !enHigh);
+
+            canNodePosMotor_t& pm = this->posMotors[m.bit];
+            pm.stepPin = m.pin;
+            pm.dirPin = m.dirPin;
+            pm.enablePin = m.enablePin;
+            pm.dirInvert = (m.flags & POS_FLAG_DIR_INV) != 0;
+            pm.enableHigh = enHigh;
+            pm.enabled = false;
+            pm.moving = false;
+            pm.onInput = false;
+            pm.stopInputBit = POS_STOP_IN_NONE;
+            pm.stopLevel = true;
+            pm.targetSteps = 0;
+            pm.count = 0;
+            pm.curSpeed = 0.0f;
+            pm.maxSpeed = 0.0f;
+            pm.accel = 0.0f;
+            pm.addValue = 0;
+            pm.accumulator = 0;
+            pm.stepHigh = false;
+            pm.forward = false;
+            pm.lastStatus = this->now;
+            pm.statusDirty = true;
+            pm.active = true;                   // last: the interrupt starts using it now
+            if (m.bit + 1 > this->posMotorCount) this->posMotorCount = (uint8_t)(m.bit + 1);
+            continue;
+        }
         if (m.type == MODULE_TMC2209)
         {
             // UART line idle high, the pull up holds it while the driver answers
@@ -503,6 +547,7 @@ void CanNode::applyConfig()
     this->state = NODE_STATE_RUNNING;
     this->lastCommand = this->now;
     this->lastJoint = this->now;
+    this->lastPosTick = this->now;
     this->jointsStopped = false;
     this->commandCount = 0;
     this->jointFrames = 0;
@@ -522,8 +567,11 @@ void CanNode::releaseModules()
     this->setSafe(true);
     this->writeOutputs();
     this->stopJoints();
+    this->stopPosMotors();
     for (int i = 0; i < CAN_NODE_JOINTS; i++) this->joints[i].active = false;
     this->jointCount = 0;
+    for (int i = 0; i < CAN_NODE_POS_MOTORS; i++) this->posMotors[i].active = false;
+    this->posMotorCount = 0;
     for (int i = 0; i < this->tmcCount; i++) this->tmc[i].stop();
     this->tmcCount = 0;
     this->analogCount = 0;

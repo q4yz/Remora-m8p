@@ -20,7 +20,7 @@
     },
     "CREALITY_V431": {
         "inherits": ["MCU_STM32F103xE"],
-        "macros_add": ["REMORA_AMS_NODE"],
+        "macros_add": ["REMORA_SERIAL_NODE"],
         "supported_toolchains": ["GCC_ARM"],
         "overrides": { "clock_source": "USE_PLL_HSE_XTAL|USE_PLL_HSI" },
         "device_name": "STM32F103RE",

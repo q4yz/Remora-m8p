@@ -33,9 +33,9 @@
 
 #define BOARD_NAME              "Creality-V4.3.1"
 
-// the AMS link: the console UART behind the CH340
-#define AMS_LINK_TX             PA_9
-#define AMS_LINK_RX             PA_10
+// the serial node link: USART1 behind the CH340 (1 Mbaud)
+#define NODE_LINK_TX            PA_9
+#define NODE_LINK_RX            PA_10
 
 // pins the board itself uses: never one of the host's modules
 #define BOARD_RESERVED_PINS \

@@ -95,6 +95,34 @@ typedef struct
     bool              forward;          // level of the direction pin (interrupt)
 } canNodeJoint_t;
 
+// a position-target motor for slow links: main loop ramps velocity toward targetSteps,
+// baseTick() emits pulses via DDS and stops immediately when targetSteps is reached.
+typedef struct
+{
+    volatile bool     active;
+    uint8_t           stepPin;
+    uint8_t           dirPin;
+    uint8_t           enablePin;
+    bool              dirInvert;
+    bool              enableHigh;
+    bool              enabled;
+    volatile bool     moving;
+    bool              onInput;
+    uint8_t           stopInputBit;     // 0..15 or POS_STOP_IN_NONE
+    bool              stopLevel;
+    volatile int32_t  targetSteps;
+    volatile int32_t  count;            // actual position in steps (interrupt)
+    float             curSpeed;         // signed steps/s (main loop)
+    float             maxSpeed;         // unsigned steps/s
+    float             accel;            // unsigned steps/s^2 (0 = instant)
+    volatile int32_t  addValue;         // DDS add value per tick (interrupt)
+    uint32_t          accumulator;      // DDS accumulator (interrupt)
+    bool              stepHigh;         // interrupt
+    bool              forward;          // interrupt
+    uint32_t          lastStatus;       // ms
+    bool              statusDirty;
+} canNodePosMotor_t;
+
 class CanNode
 {
     private:
@@ -173,6 +201,11 @@ class CanNode
         uint8_t     impactModule;
         uint8_t     impactBit;      // node local input bit
 
+        // position-target motors (slow links)
+        canNodePosMotor_t posMotors[CAN_NODE_POS_MOTORS];
+        uint8_t     posMotorCount;
+        uint32_t    lastPosTick;    // ms
+
         bool sendLssReply(void);
         void sendHeartbeat(void);
         void sendConfigReply(uint8_t cmd, uint8_t index, uint8_t status, uint8_t detail);
@@ -181,6 +214,11 @@ class CanNode
         void handleConfig(const canFrame_t& frame);
         void handleCommand(const canFrame_t& frame);
         void handleJoint(const canFrame_t& frame);
+        void handlePosCmd(const canFrame_t& frame);
+        void sendPosStatus(int i);
+        void servicePosMotors(void);
+        void stopPosMotors(void);
+        void setPosMotorEnable(canNodePosMotor_t& m, bool enabled);
         void sendJointFeedback(uint8_t seq);
         bool sendTmcStatus(int i);
         void serviceTmc(void);
@@ -221,6 +259,10 @@ class CanNode
         int32_t getJointPosition(int joint) { return this->joints[joint].count; }
         bool getJointEnabled(int joint) { return this->joints[joint].enabled; }
         uint32_t getJointFrames(void) { return this->jointFrames; }
+        uint8_t getPosMotorCount(void) { return this->posMotorCount; }
+        int32_t getPosMotorPosition(int i) { return this->posMotors[i].count; }
+        bool getPosMotorMoving(int i) { return this->posMotors[i].moving; }
+        bool getPosMotorOnInput(int i) { return this->posMotors[i].onInput; }
         uint8_t getTmcCount(void) { return this->tmcCount; }
         NodeTmc2209& getTmc(int i) { return this->tmc[i]; }
         uint8_t getAnalogCount(void) { return this->analogCount; }

@@ -48,9 +48,12 @@ CanNode::CanNode(CanBus* can, uint32_t baseFreq) :
     accelFrames(0),
     impactOn(false),
     impactModule(0),
-    impactBit(0)
+    impactBit(0),
+    posMotorCount(0),
+    lastPosTick(0)
 {
     memset(this->joints, 0, sizeof(this->joints));
+    memset(this->posMotors, 0, sizeof(this->posMotors));
     memset(this->pwm, 0, sizeof(this->pwm));
     memset(this->rgbChain, 0, sizeof(this->rgbChain));
     memset(this->rgbSeg, 0, sizeof(this->rgbSeg));
@@ -558,6 +561,289 @@ void CanNode::baseTick()
         j.stepHigh = true;
         j.count = forward ? j.count + 1 : j.count - 1;
     }
+
+    for (int i = 0; i < CAN_NODE_POS_MOTORS; i++)
+    {
+        canNodePosMotor_t& pm = this->posMotors[i];
+        if (!pm.active) continue;
+
+        if (pm.stepHigh)
+        {
+            canIoWrite(pm.stepPin, false);
+            pm.stepHigh = false;
+        }
+
+        int32_t add = pm.addValue;
+        if (add == 0) continue;
+
+        int32_t rem = pm.targetSteps - pm.count;
+        if (rem == 0 || (rem > 0 && add < 0) || (rem < 0 && add > 0))
+        {
+            pm.addValue = 0;
+            pm.moving = false;
+            continue;
+        }
+
+        uint32_t before = pm.accumulator;
+        pm.accumulator += (uint32_t)add;
+        if (!((before ^ pm.accumulator) & (1u << NODE_STEPBIT))) continue;
+
+        bool forward = add > 0;
+        bool dirLevel = pm.dirInvert ? !forward : forward;
+        if (dirLevel != pm.forward)
+        {
+            canIoWrite(pm.dirPin, dirLevel);
+            pm.forward = dirLevel;
+        }
+        canIoWrite(pm.stepPin, true);
+        pm.stepHigh = true;
+        int32_t nextCount = forward ? pm.count + 1 : pm.count - 1;
+        pm.count = nextCount;
+        if (nextCount == pm.targetSteps)
+        {
+            pm.addValue = 0;
+            pm.moving = false;
+        }
+    }
+}
+
+
+void CanNode::setPosMotorEnable(canNodePosMotor_t& pm, bool enabled)
+{
+    if (pm.enablePin != CAN_PIN_NONE)
+    {
+        canIoWrite(pm.enablePin, pm.enableHigh ? enabled : !enabled);
+    }
+    pm.enabled = enabled;
+}
+
+
+void CanNode::stopPosMotors()
+{
+    for (int i = 0; i < this->posMotorCount; i++)
+    {
+        canNodePosMotor_t& pm = this->posMotors[i];
+        if (!pm.active) continue;
+        pm.addValue = 0;
+        pm.curSpeed = 0.0f;
+        pm.targetSteps = pm.count;
+        pm.moving = false;
+        pm.stopInputBit = POS_STOP_IN_NONE;
+        this->setPosMotorEnable(pm, false);
+        pm.statusDirty = true;
+    }
+}
+
+
+void CanNode::sendPosStatus(int i)
+{
+    canNodePosMotor_t& pm = this->posMotors[i];
+    canFrame_t f;
+    f.id = CAN_ID_POS_STATUS + this->node;
+    f.extended = false;
+    f.len = 8;
+    uint8_t flags = (uint8_t)(i & 0x07u);
+    if (pm.moving) flags |= POS_ST_MOVING;
+    if (pm.onInput) flags |= POS_ST_ON_INPUT;
+    if (pm.enabled) flags |= POS_ST_ENABLED;
+    f.data[0] = flags;
+    int32_t pos = pm.count;
+    memcpy(&f.data[1], &pos, 4);
+    uint16_t spd = (uint16_t)(fabsf(pm.curSpeed) / 10.0f);
+    f.data[5] = (uint8_t)(spd & 0xFFu);
+    f.data[6] = (uint8_t)((spd >> 8) & 0xFFu);
+    f.data[7] = 0;
+    if (this->can->send(f))
+    {
+        pm.lastStatus = this->now;
+        pm.statusDirty = false;
+    }
+}
+
+
+void CanNode::handlePosCmd(const canFrame_t& frame)
+{
+    if (frame.len < 2 || this->state != NODE_STATE_RUNNING) return;
+    uint8_t idx = frame.data[0] & 0x07u;
+    uint8_t cmd = (frame.data[0] >> 4) & 0x0Fu;
+    if (idx >= this->posMotorCount || !this->posMotors[idx].active) return;
+
+    canNodePosMotor_t& pm = this->posMotors[idx];
+    if (cmd == POS_CMD_TARGET && frame.len == 8)
+    {
+        if (this->safe) return;
+        int32_t target = 0;
+        memcpy(&target, &frame.data[1], 4);
+        uint16_t spd10 = (uint16_t)(frame.data[5] | ((uint16_t)frame.data[6] << 8));
+        uint8_t accCode = frame.data[7];
+
+        // Level-triggered stop input: if already triggered at start, finish immediately.
+        if (pm.stopInputBit < 16)
+        {
+            uint16_t in = this->readInputs();
+            bool level = ((in >> pm.stopInputBit) & 1u) != 0;
+            if (level == pm.stopLevel)
+            {
+                pm.addValue = 0;
+                pm.curSpeed = 0.0f;
+                pm.targetSteps = pm.count;
+                pm.moving = false;
+                pm.onInput = true;
+                pm.statusDirty = true;
+                this->sendPosStatus(idx);
+                return;
+            }
+        }
+
+        pm.onInput = false;
+        pm.maxSpeed = (float)spd10 * 10.0f;
+        pm.accel = (float)accCode * 200.0f;
+        pm.targetSteps = target;
+        if (pm.targetSteps != pm.count && pm.maxSpeed > 0.0f)
+        {
+            this->setPosMotorEnable(pm, true);
+            pm.moving = true;
+        }
+        else
+        {
+            pm.addValue = 0;
+            pm.curSpeed = 0.0f;
+            pm.moving = false;
+        }
+        pm.statusDirty = true;
+    }
+    else if (cmd == POS_CMD_STOP)
+    {
+        bool hard = (frame.data[1] & 0x01u) != 0;
+        if (hard || pm.accel <= 0.0f)
+        {
+            pm.addValue = 0;
+            pm.curSpeed = 0.0f;
+            pm.targetSteps = pm.count;
+            pm.moving = false;
+        }
+        else
+        {
+            // Decelerate to stop within stopping distance
+            float dstop = (pm.curSpeed * pm.curSpeed) / (2.0f * pm.accel);
+            int32_t stopSteps = (int32_t)(dstop + 0.5f);
+            pm.targetSteps = pm.count + (pm.curSpeed >= 0.0f ? stopSteps : -stopSteps);
+        }
+        pm.stopInputBit = POS_STOP_IN_NONE;
+        pm.statusDirty = true;
+    }
+    else if (cmd == POS_CMD_SET_STOP_IN && frame.len >= 3)
+    {
+        pm.stopInputBit = frame.data[1];
+        pm.stopLevel = frame.data[2] != 0;
+    }
+    else if (cmd == POS_CMD_ZERO)
+    {
+        if (!pm.moving)
+        {
+            pm.count = 0;
+            pm.targetSteps = 0;
+            pm.statusDirty = true;
+        }
+    }
+}
+
+
+void CanNode::servicePosMotors()
+{
+    if (this->posMotorCount == 0) return;
+
+    uint32_t dtMs = this->now - this->lastPosTick;
+    if (dtMs == 0) return;
+    this->lastPosTick = this->now;
+    float dt = (float)dtMs * 0.001f;
+    if (dt > 0.05f) dt = 0.05f;
+
+    uint16_t in = this->readInputs();
+
+    for (int i = 0; i < this->posMotorCount; i++)
+    {
+        canNodePosMotor_t& pm = this->posMotors[i];
+        if (!pm.active) continue;
+
+        if (this->safe)
+        {
+            if (pm.moving || pm.addValue != 0 || pm.enabled)
+            {
+                pm.addValue = 0;
+                pm.curSpeed = 0.0f;
+                pm.targetSteps = pm.count;
+                pm.moving = false;
+                this->setPosMotorEnable(pm, false);
+                pm.statusDirty = true;
+            }
+        }
+        else if (pm.moving)
+        {
+            // Check local level-triggered stop input
+            if (pm.stopInputBit < 16)
+            {
+                bool level = ((in >> pm.stopInputBit) & 1u) != 0;
+                if (level == pm.stopLevel)
+                {
+                    pm.addValue = 0;
+                    pm.curSpeed = 0.0f;
+                    pm.targetSteps = pm.count;
+                    pm.moving = false;
+                    pm.onInput = true;
+                    pm.statusDirty = true;
+                }
+            }
+
+            if (pm.moving)
+            {
+                int32_t rem = pm.targetSteps - pm.count;
+                if (rem == 0)
+                {
+                    pm.addValue = 0;
+                    pm.curSpeed = 0.0f;
+                    pm.moving = false;
+                    pm.statusDirty = true;
+                }
+                else
+                {
+                    float dir = (rem > 0) ? 1.0f : -1.0f;
+                    float dist = fabsf((float)rem);
+                    float desired = pm.maxSpeed;
+                    if (pm.accel > 0.0f)
+                    {
+                        float vBrake = sqrtf(2.0f * pm.accel * dist);
+                        if (vBrake < desired) desired = vBrake;
+                        if (desired < 50.0f) desired = 50.0f;   // minimum crawl speed to finish last step
+                        float targetVel = dir * desired;
+                        float dv = pm.accel * dt;
+                        if (pm.curSpeed < targetVel - dv) pm.curSpeed += dv;
+                        else if (pm.curSpeed > targetVel + dv) pm.curSpeed -= dv;
+                        else pm.curSpeed = targetVel;
+                    }
+                    else
+                    {
+                        pm.curSpeed = dir * desired;
+                    }
+                    int32_t add = (int32_t)(((int64_t)(pm.curSpeed) * this->frequencyScale) >> 32);
+                    if (add == 0) add = (rem > 0) ? 1 : -1;
+                    pm.addValue = add;
+                }
+            }
+        }
+        else if (pm.addValue != 0)
+        {
+            pm.addValue = 0;
+            pm.curSpeed = 0.0f;
+            pm.statusDirty = true;
+        }
+
+        uint32_t period = pm.moving ? CAN_POS_STATUS_MOVE_MS : CAN_POS_STATUS_IDLE_MS;
+        if (pm.statusDirty || (this->now - pm.lastStatus) >= period)
+        {
+            this->sendPosStatus(i);
+        }
+    }
 }
 
 
@@ -590,6 +876,7 @@ void CanNode::service(uint32_t now)
         else if (this->node && f.id == (uint32_t)(CAN_ID_CONFIG + this->node)) this->handleConfig(f);
         else if (this->node && f.id == (uint32_t)(CAN_ID_COMMAND + this->node)) this->handleCommand(f);
         else if (this->node && f.id == (uint32_t)(CAN_ID_JOINT + this->node)) this->handleJoint(f);
+        else if (this->node && f.id == (uint32_t)(CAN_ID_POS_CMD + this->node)) this->handlePosCmd(f);
         else if (this->node && f.id == (uint32_t)(CAN_ID_PWM + this->node)) this->handlePwm(f);
         else if (this->node && f.id == (uint32_t)(CAN_ID_RGB + this->node)) this->handleRgb(f);
     }
@@ -603,6 +890,7 @@ void CanNode::service(uint32_t now)
             this->setSafe(true);
             this->writeOutputs();
             this->stopJoints();
+            this->stopPosMotors();
             printf("no COMMAND from the hub, outputs in their safe state\n");
             this->printOutputs("SAFE");
         }
@@ -616,6 +904,7 @@ void CanNode::service(uint32_t now)
         }
 
         this->serviceSafeTimeout();
+        this->servicePosMotors();
         this->serviceTmc();
         this->serviceAnalog();
         this->serviceRgb();

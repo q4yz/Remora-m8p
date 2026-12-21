@@ -19,8 +19,8 @@
 // milliseconds since boot, wraps
 static inline uint32_t remoraMillis(void) { return HAL_GetTick(); }
 
-#if defined(REMORA_AMS_NODE) && defined(TIM7)
-// AMS node (ams/amsMain.cpp): its step tick on the basic timer TIM7 (no pins, mbed's us ticker is TIM4)
+#if defined(REMORA_SERIAL_NODE) && defined(TIM7)
+// Serial IO node (node/nodeMain.cpp): its step tick on the basic timer TIM7 (no pins, mbed's us ticker is TIM4)
 static inline uint32_t apb1TimerHz(void)
 {
     return HAL_RCC_GetPCLK1Freq() * ((RCC->CFGR & RCC_CFGR_PPRE1_2) ? 2u : 1u);
