@@ -17,6 +17,10 @@
 
 #include "mbed.h"
 #include "configuration.h"
+#if DEVICE_ANALOGIN
+#include "hal/analogin_api.h"
+#include "hal/pinmap.h"
+#endif
 
 #ifdef REMORA_AMS_NODE
 
@@ -40,6 +44,7 @@
 #endif
 
 #define AMS_MAX_PINS    40              // motors * 3 + inputs + outputs
+#define AMS_ANALOG_PINS 4               // AMS_MAX_ANALOG
 
 namespace {
 
@@ -98,6 +103,7 @@ public:
 
     void release(uint8_t pin) override
     {
+        releaseAnalog(pin);
         for (int i = 0; i < count_; i++) {
             if (pins_[i] != pin) continue;
             gpio_init_in_ex(&gpio_[i], (PinName)pin, PullNone);
@@ -121,6 +127,58 @@ public:
         return g ? gpio_read(g) != 0 : false;
     }
 
+    // an ADC channel: only pins in the target's PinMap_ADC (mbed stops on any other)
+    bool analogCapable(uint8_t pin) override
+    {
+#if DEVICE_ANALOGIN
+        return pinmap_find_peripheral((PinName)pin, analogin_pinmap()) != (uint32_t)NC;
+#else
+        (void)pin;
+        return false;
+#endif
+    }
+
+    void configureAnalog(uint8_t pin) override
+    {
+#if DEVICE_ANALOGIN
+        for (int i = 0; i < analogCount_; i++)
+            if (analogPins_[i] == pin) return;
+        if (analogCount_ >= AMS_ANALOG_PINS || !analogCapable(pin)) return;
+        release(pin);                   // a GPIO before (another configuration): the ADC takes it
+        analogin_init(&analog_[analogCount_], (PinName)pin);
+        analogPins_[analogCount_++] = pin;
+#else
+        (void)pin;
+#endif
+    }
+
+    float readAnalog(uint8_t pin) override
+    {
+#if DEVICE_ANALOGIN
+        for (int i = 0; i < analogCount_; i++)
+            if (analogPins_[i] == pin) return analogin_read(&analog_[i]);
+#else
+        (void)pin;
+#endif
+        return 0.0f;
+    }
+
+    // after CLEAR the channel goes back to a plain input (release())
+    void releaseAnalog(uint8_t pin)
+    {
+#if DEVICE_ANALOGIN
+        for (int i = 0; i < analogCount_; i++) {
+            if (analogPins_[i] != pin) continue;
+            // no analogin_free on most STM32 families: the GPIO init below takes the pin back
+            analogPins_[i] = analogPins_[--analogCount_];
+            analog_[i] = analog_[analogCount_];
+            break;
+        }
+#else
+        (void)pin;
+#endif
+    }
+
 private:
     gpio_t* find(uint8_t pin)
     {
@@ -138,6 +196,11 @@ private:
         return &gpio_[count_++];
     }
 
+#if DEVICE_ANALOGIN
+    analogin_t analog_[AMS_ANALOG_PINS];
+    uint8_t analogPins_[AMS_ANALOG_PINS];
+    int analogCount_ = 0;
+#endif
     gpio_t gpio_[AMS_MAX_PINS];
     uint8_t pins_[AMS_MAX_PINS];
     bool isOutput_[AMS_MAX_PINS];

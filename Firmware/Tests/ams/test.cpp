@@ -18,6 +18,10 @@ struct SimIo : AmsIo {
     void release(uint8_t pin) override { configured[pin] = false; output[pin] = false; }
     void write(uint8_t pin, bool l) override { if (l && !level[pin]) steps[pin]++; level[pin] = l; }
     bool read(uint8_t pin) override { return level[pin]; }
+    float analog[256] = {};
+    bool analogCapable(uint8_t pin) override { return (pin >> 4) == 0 && (pin & 15) <= 7; }   // PA_0 ... PA_7
+    void configureAnalog(uint8_t pin) override { configured[pin] = true; output[pin] = false; }
+    float readAnalog(uint8_t pin) override { return analog[pin]; }
 };
 
 static const uint32_t TICK = 20000;
@@ -95,14 +99,14 @@ static void testHelpers()
     char boot[80];
     fresh();
     core->bootLine(boot, sizeof(boot));
-    CHECK(startsWith(boot, "! boot ams 1 Test *"));
+    CHECK(startsWith(boot, "! boot ams 2 Test *"));
 }
 
 static void testProtocol()
 {
     printf("protocol\n");
     fresh();
-    CHECK(send("HELLO", false) == "ok ams 1 Test boot");
+    CHECK(send("HELLO", false) == "ok ams 2 Test boot");
     CHECK(send("STATUS", false) == "ok boot 0 0");
     CHECK(startsWith(send("CLEAR", false), "err checksum"));
     CHECK(startsWith(say("FOO"), "err unknown"));
@@ -321,6 +325,138 @@ static void testWatchdog()
     CHECK(core->state() == AMS_BOOT && events.empty());
 }
 
+static void testGate()
+{
+    printf("gate (the host's E-stop chain on an input)\n");
+    fresh();
+    send("CLEAR");
+    send("MOTOR 0 PC_2 PB_9 PC_3 0");
+    CHECK(send("GATE PA_8 2") == "ok");            // pull up, not inverted
+    io->level[0x08] = false;                        // off at COMMIT: gated from the start
+    CHECK(send("COMMIT") == "ok 1 0 0");
+    CHECK(startsWith(send("STATUS"), "ok gated"));
+    CHECK(startsWith(send("MOVE 0 1000 1000 0"), "err gate"));
+    CHECK(startsWith(send("ENABLE 0 1"), "err gate"));
+    CHECK(send("ENABLE 0 0") == "ok");             // letting go is always allowed
+    io->level[0x08] = true;
+    run(2);
+    CHECK(events.find("! ungated") != std::string::npos);
+    CHECK(startsWith(send("STATUS"), "ok run"));
+    CHECK(send("MOVE 0 100000 4000 0") == "ok");
+    run(50);
+    CHECK(core->motor(0).active);
+    int before = io->steps[0x22];
+    events.clear();
+    io->level[0x08] = false;                        // E-stop: stops within a poll
+    run(1);
+    CHECK(events.find("! gated") != std::string::npos);
+    CHECK(!core->motor(0).active && !core->motor(0).enabled);
+    CHECK(io->level[0x23] == true);                 // enable (active low) released
+    run(50);
+    CHECK(io->steps[0x22] - before <= 20);          // nothing after the poll that saw it
+    CHECK(startsWith(send("MOVE 0 10 100 0"), "err gate"));
+    send("CLEAR");
+    CHECK(!io->configured[0x08]);
+}
+
+static void testAnalog()
+{
+    printf("analog channels\n");
+    fresh();
+    send("CLEAR");
+    CHECK(startsWith(send("ADC 0 PB_0"), "ok"));   // no ADC on PB_0 here: COMMIT refuses it
+    CHECK(startsWith(send("COMMIT"), "err config"));
+    send("CLEAR");
+    CHECK(startsWith(send("ADC 4 PA_1"), "err index"));
+    send("MOTOR 0 PC_2 PB_9 PC_3 0");
+    CHECK(send("ADC 1 PA_1") == "ok");
+    CHECK(startsWith(send("ADC 2 PA_1"), "ok"));   // the same pin twice: COMMIT refuses it
+    CHECK(startsWith(send("COMMIT"), "err config"));
+    send("CLEAR");
+    send("MOTOR 0 PC_2 PB_9 PC_3 0");
+    send("ADC 1 PA_1");
+    CHECK(send("COMMIT") == "ok 1 0 0");
+    io->analog[0x01] = 0.25f;
+    run(5);
+    std::string st = send("STATUS");
+    CHECK(st.find(" a1:2500") != std::string::npos);
+    io->analog[0x01] = 0.75f;
+    run(1);
+    CHECK(core->analogValue(1) > 0.25f && core->analogValue(1) < 0.75f);   // filtered
+    run(50);
+    CHECK(send("STATUS").find(" a1:7500") != std::string::npos);
+}
+
+static void testFollow()
+{
+    printf("follow (buffer feedback)\n");
+    fresh();
+    send("CLEAR");
+    send("MOTOR 0 PC_2 PB_9 PC_3 0");
+    send("INPUT 0 PA_5 0");
+    send("ADC 0 PA_1");
+    send("COMMIT");
+    io->analog[0x01] = 0.5f;                        // neutral
+    run(5);
+    CHECK(startsWith(send("FOLLOW 0 A3 5000 2000 4000 0 0"), "err index"));
+    CHECK(startsWith(send("FOLLOW 0 A0 5000 0 4000 0 0"), "err syntax"));
+    CHECK(send("FOLLOW 0 A0 5000 2000 4000 0 0") == "ok");
+    run(50);
+    int at = io->steps[0x22];
+    run(100);
+    CHECK(io->steps[0x22] - at == 0);               // at neutral: no feed
+    CHECK(startsWith(send("MOVE 0 10 100 0"), "err busy"));
+    io->analog[0x01] = 0.6f;                        // half way to full demand: half speed
+    run(100);
+    at = io->steps[0x22];
+    run(1000);
+    int half = io->steps[0x22] - at;
+    CHECK(half > 1800 && half < 2200);
+    io->analog[0x01] = 0.9f;                        // full speed
+    run(100);
+    at = io->steps[0x22];
+    run(1000);
+    CHECK(io->steps[0x22] - at > 3900);
+    io->analog[0x01] = 0.2f;                        // compressed: no feed, never back
+    run(100);
+    at = io->steps[0x22];
+    run(200);
+    CHECK(io->steps[0x22] - at == 0);
+    std::string st = send("STATUS");
+    CHECK(st.find(":10") != std::string::npos);    // following (8) + enabled (2)
+    CHECK(send("FOLLOW 0 0") == "ok");
+    CHECK(!core->motor(0).active);
+
+    // full demand for the limit: jam / runout, the motor stops
+    events.clear();
+    io->analog[0x01] = 1.0f;
+    CHECK(send("FOLLOW 0 A0 5000 2000 4000 0 2000") == "ok");
+    run(1000);
+    CHECK(events.find("! follow 0 limit") != std::string::npos);
+    CHECK(!core->motor(0).active);
+    CHECK(send("STATUS").find(":18") != std::string::npos);   // limit hit (16) + enabled (2)
+
+    // a reversed sensor (negative band) and a digital source
+    io->analog[0x01] = 0.1f;
+    CHECK(send("FOLLOW 0 A0 5000 -2000 4000 0 0") == "ok");
+    run(100);
+    at = io->steps[0x22];
+    run(500);
+    CHECK(io->steps[0x22] - at > 1900);
+    send("FOLLOW 0 0");
+    CHECK(send("FOLLOW 0 I0 0 0 3000 0 0") == "ok");
+    io->level[0x05] = false;
+    run(10);
+    at = io->steps[0x22];
+    run(200);
+    CHECK(io->steps[0x22] - at == 0);
+    io->level[0x05] = true;
+    run(500);
+    CHECK(io->steps[0x22] - at > 1300);
+    send("HALT");
+    CHECK(!core->motor(0).active && !core->motor(0).following);
+}
+
 int main()
 {
     testHelpers();
@@ -330,6 +466,9 @@ int main()
     testStopOnInput();
     testStopHaltEnable();
     testWatchdog();
+    testGate();
+    testAnalog();
+    testFollow();
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails ? 1 : 0;
 }

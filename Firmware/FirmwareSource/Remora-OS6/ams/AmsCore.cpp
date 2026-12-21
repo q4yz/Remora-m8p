@@ -158,7 +158,7 @@ bool AmsCore::command(const char* cmd, char** a, int n, uint32_t nowMs, char* va
     int i;
 
     static const char* const KNOWN[] = { "HELLO", "STATUS", "CLEAR", "MOTOR", "INPUT", "OUTPUT", "COMMIT",
-                                         "HALT", "ENABLE", "STOP", "MOVE", "SET" };
+                                         "HALT", "ENABLE", "STOP", "MOVE", "SET", "GATE", "ADC", "FOLLOW" };
     bool known = false;
     for (const char* k : KNOWN) known = known || strcmp(cmd, k) == 0;
     if (!known) {
@@ -168,7 +168,8 @@ bool AmsCore::command(const char* cmd, char** a, int n, uint32_t nowMs, char* va
     }
 
     if (strcmp(cmd, "HELLO") == 0) {
-        snprintf(values, size, "ams %d %s %s", AMS_PROTOCOL_VERSION, board_, STATE_NAMES[state_]);
+        snprintf(values, size, "ams %d %s %s", AMS_PROTOCOL_VERSION, board_,
+                 state_ == AMS_RUN && gated_ ? "gated" : STATE_NAMES[state_]);
         return true;
     }
 
@@ -178,19 +179,54 @@ bool AmsCore::command(const char* cmd, char** a, int n, uint32_t nowMs, char* va
             if (inputs_[k].used && inputValue(k)) in |= 1u << k;
         for (int k = 0; k < AMS_MAX_OUTPUTS; k++)
             if (outputs_[k].used && outputs_[k].value) out |= 1u << k;
-        int len = snprintf(values, size, "%s %lX %lX", STATE_NAMES[state_], (unsigned long)in, (unsigned long)out);
+        const char* name = state_ == AMS_RUN && gated_ ? "gated" : STATE_NAMES[state_];
+        int len = snprintf(values, size, "%s %lX %lX", name, (unsigned long)in, (unsigned long)out);
         for (int k = 0; k < AMS_MAX_MOTORS && len < size; k++) {
             const AmsMotor& m = motors_[k];
             if (!m.used) continue;
-            int flags = (m.active ? 1 : 0) | (m.enabled ? 2 : 0) | (m.stoppedByInput ? 4 : 0);
+            int flags = (m.active && !m.following ? 1 : 0) | (m.enabled ? 2 : 0) | (m.stoppedByInput ? 4 : 0)
+                        | (m.following ? 8 : 0) | (m.limitHit ? 16 : 0);
             len += snprintf(values + len, size - len, " %ld:%d", (long)m.position, flags);
         }
+        // protocol 2: the analog channels, "a<i>:<0 ... 10000>"
+        for (int k = 0; k < AMS_MAX_ANALOG && len < size; k++)
+            if (analog_[k].used)
+                len += snprintf(values + len, size - len, " a%d:%ld", k,
+                                (long)(analog_[k].value * AMS_ANALOG_SCALE + 0.5f));
         return true;
     }
 
     if (strcmp(cmd, "CLEAR") == 0) {
         releaseAll();
         state_ = AMS_BOOT;
+        return true;
+    }
+
+    if (strcmp(cmd, "GATE") == 0 || strcmp(cmd, "ADC") == 0) {
+        if (state_ != AMS_BOOT && state_ != AMS_CONFIG) {
+            *errCode = "state";
+            *errText = "CLEAR first";
+            return false;
+        }
+        uint8_t pin;
+        if (cmd[0] == 'G') {
+            // GATE <pin> <flags>: an input that must be on for any motor to move
+            long flags;
+            if (n != 2 || !amsParsePin(a[0], &pin) || pin == AMS_PIN_NONE || !parseInt(a[1], &flags)) {
+                *errText = "GATE <pin> <flags>";
+                return false;
+            }
+            gatePin_ = pin;
+            gateFlags_ = (uint8_t)flags;
+        } else {
+            // ADC <i> <pin>: an analog channel
+            if (n != 2 || !amsParsePin(a[1], &pin) || pin == AMS_PIN_NONE) { *errText = "ADC <i> <pin>"; return false; }
+            if (!parseIndex(a[0], AMS_MAX_ANALOG, &i)) { *errCode = "index"; *errText = "analog index"; return false; }
+            analog_[i].pin = pin;
+            analog_[i].used = true;
+            analog_[i].primed = false;
+        }
+        state_ = AMS_CONFIG;
         return true;
     }
 
@@ -262,13 +298,75 @@ bool AmsCore::command(const char* cmd, char** a, int n, uint32_t nowMs, char* va
         return true;
     }
 
-    if (strcmp(cmd, "ENABLE") == 0 || strcmp(cmd, "STOP") == 0 || strcmp(cmd, "MOVE") == 0) {
+    if (strcmp(cmd, "ENABLE") == 0 || strcmp(cmd, "STOP") == 0 || strcmp(cmd, "MOVE") == 0
+        || strcmp(cmd, "FOLLOW") == 0) {
         if (n < 1 || !parseIndex(a[0], AMS_MAX_MOTORS, &i) || !motors_[i].used) {
             *errCode = "index";
             *errText = "no such motor";
             return false;
         }
         AmsMotor& m = motors_[i];
+
+        // the gate is off (E-stop): nothing may start
+        bool starts = cmd[0] == 'M' || ((cmd[0] == 'E' || cmd[0] == 'F') && n >= 2 && strcmp(a[1], "0") != 0);
+        if (starts && gated_) {
+            *errCode = "gate";
+            *errText = "the enable input is off";
+            return false;
+        }
+
+        if (cmd[0] == 'F') {
+            // FOLLOW <i> 0 | FOLLOW <i> <A<n>|I<n>> <setpoint> <band> <speed> <accel> <limit>
+            if (n == 2 && strcmp(a[1], "0") == 0) {
+                if (m.following) stopMotor(m);
+                return true;
+            }
+            long setpoint, band, speed, accel, limit;
+            int source;
+            const char* usage = "FOLLOW <i> <A<n>|I<n>> <setpoint> <band> <speed> <accel> <limit>";
+            if (n != 7 || (a[1][0] != 'A' && a[1][0] != 'I') || !parseInt(a[2], &setpoint) || !parseInt(a[3], &band)
+                || !parseInt(a[4], &speed) || !parseInt(a[5], &accel) || !parseInt(a[6], &limit)) {
+                *errText = usage;
+                return false;
+            }
+            bool analog = a[1][0] == 'A';
+            if (!parseIndex(a[1] + 1, analog ? AMS_MAX_ANALOG : AMS_MAX_INPUTS, &source)
+                || (analog ? !analog_[source].used : !inputs_[source].used)) {
+                *errCode = "index";
+                *errText = analog ? "no such analog channel" : "no such input";
+                return false;
+            }
+            if (speed <= 0 || (uint32_t)speed > tickHz_ / 2 || accel < 0 || limit < 0 || (analog && band == 0)) {
+                *errText = "speed 1 ... tick/2 steps/s, accel >= 0, limit >= 0, band != 0";
+                return false;
+            }
+            if (m.active && !m.following) { *errCode = "busy"; *errText = "motor is moving"; return false; }
+            m.followAnalog = analog ? (int8_t)source : -1;
+            m.followInput = analog ? -1 : (int8_t)source;
+            m.setpoint = (float)setpoint / AMS_ANALOG_SCALE;
+            m.band = (float)band / AMS_ANALOG_SCALE;
+            m.maxSpeed = (float)speed;
+            m.accel = (float)accel;
+            m.limitSteps = (uint32_t)limit;
+            m.saturatedSteps = 0;
+            m.limitHit = false;
+            m.stoppedByInput = false;
+            m.stopInput = -1;
+            if (!m.following) {
+                m.speed = 0;
+                m.increment = 0;
+                m.phase = 0;
+                m.direction = 1;
+                io_.write(m.dir, (m.flags & 1) == 0);   // forward: feeding
+                m.followPosition = m.position;
+            }
+            m.enabled = true;
+            updateEnables();
+            m.remaining = 0x7FFFFFFF;
+            m.following = true;
+            m.active = true;                // last: the tick starts with it
+            return true;
+        }
 
         if (cmd[0] == 'E') {
             long on;
@@ -280,7 +378,9 @@ bool AmsCore::command(const char* cmd, char** a, int n, uint32_t nowMs, char* va
         }
 
         if (cmd[0] == 'S') {
-            if (m.active && m.accel > 0) {
+            if (m.following) {
+                stopMotor(m);
+            } else if (m.active && m.accel > 0) {
                 // decelerate: as many steps as it takes to come to a stop
                 uint32_t need = (uint32_t)(m.speed * m.speed / (2.0f * m.accel)) + 1;
                 if (need < m.remaining) m.remaining = need;
@@ -362,6 +462,8 @@ bool AmsCore::pinTaken(uint8_t pin, int motorIndex) const
     }
     for (const auto& in : inputs_) uses += in.used && in.pin == pin;
     for (const auto& o : outputs_) uses += o.used && o.pin == pin;
+    for (const auto& an : analog_) uses += an.used && an.pin == pin;
+    uses += gatePin_ != AMS_PIN_NONE && gatePin_ == pin;
     return uses > 1;
 }
 
@@ -399,6 +501,17 @@ bool AmsCore::apply(const char** errText)
             return false;
         }
 
+    for (const auto& an : analog_)
+        if (an.used && (!io_.pinExists(an.pin) || io_.pinReserved(an.pin) || !io_.analogCapable(an.pin)
+                        || pinTaken(an.pin, -1))) {
+            *errText = "analog pin has no ADC, is reserved or used twice";
+            return false;
+        }
+    if (gatePin_ != AMS_PIN_NONE && (!io_.pinExists(gatePin_) || io_.pinReserved(gatePin_) || pinTaken(gatePin_, -1))) {
+        *errText = "gate pin does not exist, is reserved or used twice";
+        return false;
+    }
+
     for (auto& m : motors_) {
         if (!m.used) continue;
         m.position = 0;
@@ -415,6 +528,10 @@ bool AmsCore::apply(const char** errText)
         o.value = (o.flags & 2) != 0;
         io_.configureOutput(o.pin, o.value != ((o.flags & 1) != 0));
     }
+    for (auto& an : analog_)
+        if (an.used) io_.configureAnalog(an.pin);
+    if (gatePin_ != AMS_PIN_NONE) io_.configureInput(gatePin_, (gateFlags_ >> 1) & 3);
+    gated_ = gatePin_ != AMS_PIN_NONE && !gateOpen();
     return true;
 }
 
@@ -437,6 +554,14 @@ void AmsCore::releaseAll()
         if (o.used) io_.release(o.pin);
         o = AmsOutput();
     }
+    for (auto& an : analog_) {
+        if (an.used) io_.release(an.pin);
+        an = AmsAnalog();
+    }
+    if (gatePin_ != AMS_PIN_NONE) io_.release(gatePin_);
+    gatePin_ = AMS_PIN_NONE;
+    gateFlags_ = 0;
+    gated_ = false;
 }
 
 // every enable pin on while any of its motors is enabled
@@ -461,6 +586,7 @@ void AmsCore::updateEnables()
 void AmsCore::stopMotor(AmsMotor& m)
 {
     m.active = false;
+    m.following = false;
     m.increment = 0;
     m.remaining = 0;
     m.speed = 0;
@@ -503,8 +629,26 @@ bool AmsCore::poll(uint32_t nowMs, char* event, int eventSize)
     }
     if (state_ != AMS_RUN) return false;
 
-    for (auto& m : motors_) {
+    readAnalog(nowMs);
+    // the gate: everything stops at once while it is off
+    if (gatePin_ != AMS_PIN_NONE) {
+        bool open = gateOpen();
+        if (open == gated_) {
+            gated_ = !open;
+            if (gated_) gate();
+            const char* body = gated_ ? "! gated" : "! ungated";
+            snprintf(event, eventSize, "%s *%02X\n", body, amsChecksum(body, (int)strlen(body)));
+            return true;
+        }
+    }
+
+    for (int k = 0; k < AMS_MAX_MOTORS; k++) {
+        AmsMotor& m = motors_[k];
         if (!m.used || !m.active) continue;
+        if (m.following) {
+            if (follow(m, k, dt, event, eventSize)) return true;
+            continue;
+        }
 
         if (m.stopInput >= 0 && inputValue(m.stopInput) == m.stopLevel) {
             stopMotor(m);
@@ -548,4 +692,75 @@ void AmsCore::tick()
             m.increment = 0;
         }
     }
+}
+
+// --------------------------------------------------------------------- //
+// protocol 2: gate, analog channels, FOLLOW                              //
+// --------------------------------------------------------------------- //
+
+bool AmsCore::gateOpen()
+{
+    return io_.read(gatePin_) != ((gateFlags_ & 1) != 0);
+}
+
+// the gate went off: every motor stops at once and lets go (as HALT)
+void AmsCore::gate()
+{
+    for (auto& m : motors_) {
+        stopMotor(m);
+        m.enabled = false;
+    }
+    updateEnables();
+}
+
+// once a millisecond: every channel, lightly filtered (a time constant of ~5 ms)
+void AmsCore::readAnalog(uint32_t nowMs)
+{
+    if (nowMs == lastAnalogMs_) return;
+    lastAnalogMs_ = nowMs;
+    for (auto& an : analog_) {
+        if (!an.used) continue;
+        float raw = io_.readAnalog(an.pin);
+        an.value = an.primed ? an.value + (raw - an.value) * 0.2f : raw;
+        an.primed = true;
+    }
+}
+
+// a following motor: its speed from the sensor; true and an event when it hit its limit
+bool AmsCore::follow(AmsMotor& m, int index, float dt, char* event, int eventSize)
+{
+    float demand;
+    if (m.followAnalog >= 0) {
+        demand = (analog_[m.followAnalog].value - m.setpoint) / m.band;
+        if (demand > 1) demand = 1;
+        if (demand < 0) demand = 0;         // feed only: the extruder takes what is too much
+    } else {
+        demand = inputValue(m.followInput) ? 1.0f : 0.0f;
+    }
+
+    // fed at (nearly) full demand for limitSteps: nothing arrives -> jam or runout
+    int32_t fed = m.position - m.followPosition;
+    m.followPosition = m.position;
+    if (demand >= 0.95f) m.saturatedSteps += (uint32_t)(fed > 0 ? fed : 0);
+    else m.saturatedSteps = 0;
+    if (m.limitSteps > 0 && m.saturatedSteps >= m.limitSteps) {
+        stopMotor(m);
+        m.limitHit = true;
+        char body[32];
+        int len = snprintf(body, sizeof(body), "! follow %d limit", index);
+        snprintf(event, eventSize, "%s *%02X\n", body, amsChecksum(body, len));
+        return true;
+    }
+
+    float target = demand * m.maxSpeed;
+    if (m.accel > 0) {
+        float step = m.accel * dt;
+        if (m.speed < target) m.speed = m.speed + step < target ? m.speed + step : target;
+        else m.speed = m.speed - step > target ? m.speed - step : target;
+    } else {
+        m.speed = target;
+    }
+    m.remaining = 0x7FFFFFFF;
+    m.increment = m.speed >= 1.0f ? (uint32_t)(m.speed * 4294967296.0f / (float)tickHz_) : 0;
+    return false;
 }

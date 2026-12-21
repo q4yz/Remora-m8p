@@ -48,7 +48,13 @@ Node → host:
 
 Error codes: `syntax`, `checksum`, `state` (not allowed in this state),
 `index`, `pin` (no such pin / reserved / used twice), `busy` (motor moving),
-`config` (`COMMIT` rejected), `unknown` (command).
+`config` (`COMMIT` rejected), `gate` (the enable input is off), `unknown`
+(command).
+
+Protocol version 2 adds `GATE`, `ADC` and `FOLLOW`, the state `gated`, the
+events `! gated` / `! ungated` / `! follow <i> limit`, the motor flags 3 and 4
+and the analog values in `STATUS`. A version 1 host never sends them and reads
+everything else as before.
 
 ## States
 
@@ -58,6 +64,7 @@ Error codes: `syntax`, `checksum`, `state` (not allowed in this state),
 | `config` | receiving `MOTOR` / `INPUT` / `OUTPUT`, not applied yet |
 | `run` | configured, moves allowed |
 | `safe` | the host went silent: motors stopped and disabled, outputs at their safe level |
+| `gated` | `run`, but the `GATE` input is off (the host's E-stop): motors stopped and disabled, no move starts |
 
 From `safe` the next valid command brings the node back to `run`; the motors
 stay disabled until a `MOVE` or `ENABLE`.
@@ -80,6 +87,9 @@ number 0 ... 15), `-` for none.
 | `STOP` | `<i>` | – (decelerates) |
 | `HALT` | – | – (every motor stops at once and is disabled) |
 | `SET` | `<i> <0\|1>` | – |
+| `GATE` | `<pin> <flags>` | – (configuration, protocol 2) |
+| `ADC` | `<i> <pin>` | – (configuration, protocol 2) |
+| `FOLLOW` | `<i> <source> <setpoint> <band> <speed> <accel> <limit>` / `<i> 0` | – (protocol 2) |
 | `STATUS` | – | see below |
 
 - `MOTOR` flags: bit 0 invert direction, bit 1 enable active high (default:
@@ -93,7 +103,27 @@ number 0 ... 15), `-` for none.
   input `<input>` reads `<level>` (after invert): "feed until the sensor sees
   the filament". The motor is enabled by the move. A move on a moving motor is
   `busy`.
-- At most 8 motors, 16 inputs, 8 outputs; a step rate up to half the tick.
+- At most 8 motors, 16 inputs, 8 outputs, 4 analog channels; a step rate up
+  to half the tick.
+- `GATE`: an input (flags as `INPUT`) that must be on for anything to move,
+  e.g. the host's E-stop chain on a wire (`[ams] enable_input`). While it is
+  off every motor stops at once and is disabled, `MOVE`, `ENABLE <i> 1` and
+  `FOLLOW` answer `err gate`, and `STATUS` / `HELLO` show `gated`. The node
+  checks it every millisecond. Active high: a cut wire or a dead host board
+  stops the AMS too.
+- `ADC`: an analog channel on a pin with an ADC (`config` error otherwise),
+  read every millisecond, filtered (~5 ms), reported as 0 ... 1 in `STATUS`.
+  The ADC takes 3.3 V at most.
+- `FOLLOW`: the motor feeds as a buffer sensor asks, closed on the node (no
+  host latency). `source` `A<n>` (analog channel n) or `I<n>` (input n:
+  on = feed at full speed). Analog: the demand is `(value - setpoint) / band`
+  (setpoint and band in 1/10000; a negative band for a sensor that reads low
+  under tension), clamped to 0 ... 1 (it only feeds, never pulls back), the
+  speed `demand * speed` steps/s, ramped by `accel` steps/s² (0: at once).
+  `limit` > 0: fed this many steps at full demand (≥ 0.95) without the
+  sensor coming back: the motor stops, `! follow <i> limit` (a jam or the
+  spool ran out); 0 no limit. `FOLLOW <i> 0`, `STOP`, `ENABLE <i> 0`, `HALT`,
+  the gate and the watchdog end it. A `MOVE` on a following motor is `busy`.
 
 `STATUS`:
 
@@ -103,7 +133,10 @@ number 0 ... 15), `-` for none.
 
 `inputs` / `outputs` hex bit masks (bit `i` = input / output `i`, after
 invert), each motor `<position>:<flags>`: position in steps since `COMMIT`,
-flags bit 0 moving, 1 enabled, 2 the last move ended on its input.
+flags bit 0 moving, 1 enabled, 2 the last move ended on its input, 3
+following (protocol 2), 4 its `FOLLOW` hit the limit (protocol 2). After the
+motors each analog channel as `a<i>:<value>`, the value 0 ... 10000 (protocol
+2).
 
 ## Watchdog
 
@@ -114,7 +147,7 @@ times a second, so this only happens when the host or the link is gone.
 ## Example
 
 ```
-0 HELLO                            0 ok ams 1 Creality-V4.3.1 boot *XX
+0 HELLO                            0 ok ams 2 Creality-V4.3.1 boot *XX
 1 CLEAR *XX                        1 ok *XX
 2 MOTOR 0 PC_2 PB_9 PC_3 1 *XX     2 ok *XX
 3 INPUT 0 PA_5 3 *XX               3 ok *XX

@@ -27,6 +27,11 @@ public:
 
     virtual void write(uint8_t pin, bool level) = 0;    // also from the tick interrupt
     virtual bool read(uint8_t pin) = 0;
+
+    // analog inputs (protocol 2): an ADC channel on the pin, read 0 ... 1 (main loop only)
+    virtual bool analogCapable(uint8_t pin) = 0;
+    virtual void configureAnalog(uint8_t pin) = 0;
+    virtual float readAnalog(uint8_t pin) = 0;
 };
 
 #endif

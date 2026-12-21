@@ -22,6 +22,10 @@
       endstops  X PA_5, Y PA_6, Z PA_7 (filament sensors: pull up)
       probe     PB_1 (BLTouch signal), PB_0 (BLTouch servo)
       outputs   PA_1 hotend heater, PA_2 bed heater, PA_0 part fan (MOSFETs)
+      analog    PC_5 hotend thermistor (TH0), PC_4 bed thermistor (TB): ADC
+                channels with a pull-up to 3.3 V (4.7 kOhm) and an RC filter on
+                the board, e.g. a buffer's Hall sensor (ADC in [ams]). Feed the
+                sensor from 3.3 V: the ADC takes 3.3 V at most.
 
     Some V4.3.1 boards carry a GD32F303RET6 in place of the STM32: the
     same pins and the same binary.

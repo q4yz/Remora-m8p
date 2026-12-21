@@ -17,10 +17,12 @@
     run this.
 ************************************************************************/
 
-#define AMS_PROTOCOL_VERSION    1
+#define AMS_PROTOCOL_VERSION    2
 #define AMS_MAX_MOTORS          8
 #define AMS_MAX_INPUTS          16
 #define AMS_MAX_OUTPUTS         8
+#define AMS_MAX_ANALOG          4
+#define AMS_ANALOG_SCALE        10000   // STATUS / FOLLOW: 0 ... 1 as 0 ... 10000
 #define AMS_LINE_MAX            120
 #define AMS_REPLY_MAX           200
 #define AMS_HOST_TIMEOUT_MS     1000
@@ -49,6 +51,25 @@ struct AmsMotor
     int8_t stopInput = -1;          // the input that ends the move, -1 none
     bool stopLevel = true;
     bool stoppedByInput = false;
+
+    // FOLLOW (protocol 2): the motor feeds as a buffer sensor asks
+    bool following = false;
+    int8_t followAnalog = -1;       // the analog channel, or
+    int8_t followInput = -1;        // the input (on: feed)
+    float setpoint = 0;             // analog: the neutral point, 0 ... 1
+    float band = 0;                 // analog: full speed this far from it (negative: reversed sensor)
+    uint32_t limitSteps = 0;        // fed at full demand this long: jam / runout (0: no limit)
+    uint32_t saturatedSteps = 0;
+    int32_t followPosition = 0;
+    bool limitHit = false;
+};
+
+struct AmsAnalog
+{
+    uint8_t pin = AMS_PIN_NONE;
+    bool used = false;
+    float value = 0;                // filtered, 0 ... 1
+    bool primed = false;
 };
 
 struct AmsInput
@@ -81,6 +102,8 @@ public:
     void bootLine(char* out, int size) const;   // "! boot ams ..."
 
     AmsState state() const { return state_; }
+    bool gated() const { return gated_; }
+    float analogValue(int i) const { return analog_[i].value; }
     const AmsMotor& motor(int i) const { return motors_[i]; }
     bool inputValue(int i);
 
@@ -92,6 +115,10 @@ private:
     void updateEnables();
     void stopMotor(AmsMotor& m);
     bool pinTaken(uint8_t pin, int motorIndex) const;
+    bool gateOpen();
+    void gate();
+    void readAnalog(uint32_t nowMs);
+    bool follow(AmsMotor& m, int index, float dt, char* event, int eventSize);
 
     AmsIo& io_;
     uint32_t tickHz_;
@@ -100,6 +127,12 @@ private:
     AmsMotor motors_[AMS_MAX_MOTORS];
     AmsInput inputs_[AMS_MAX_INPUTS];
     AmsOutput outputs_[AMS_MAX_OUTPUTS];
+    AmsAnalog analog_[AMS_MAX_ANALOG];
+    // GATE: an input that must be on for anything to move (the host's E-stop chain)
+    uint8_t gatePin_ = AMS_PIN_NONE;
+    uint8_t gateFlags_ = 0;
+    bool gated_ = false;
+    uint32_t lastAnalogMs_ = 0;
     int lastSeq_ = -1;
     char lastReply_[AMS_REPLY_MAX];
     uint32_t lastHostMs_ = 0;
