@@ -32,6 +32,7 @@ static inline uint32_t apb1TimerHz(void)
 #define TICK_TIMER_HZ()         apb1TimerHz()
 #define REMORA_HAS_TICK_TIMER       // tickTimer.h: the serial node's step tick (TIM7)
 #define REMORA_HAS_NODE_IO          // canNodeIo.h: GPIO / ADC by pin byte
+#define REMORA_HAS_NODE_UART        // nodeUart.h: the serial node's link by DMA (USART1)
 #endif
 
 #endif

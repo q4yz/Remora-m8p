@@ -1158,4 +1158,4 @@ int main()
     }
 }
 
-#endif // !REMORA_CAN_NODE && !REMORA_AMS_NODE
+#endif // !REMORA_CAN_NODE && !REMORA_SERIAL_NODE

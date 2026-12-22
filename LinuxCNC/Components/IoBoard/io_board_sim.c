@@ -100,7 +100,7 @@ static void sim_send_pos_status(io_sim_t* s, int i)
     sim_send(s, CAN_ID_POS_STATUS + s->node, false, 8, d);
 }
 
-static void sim_handle_frame(io_sim_t* s, uint32_t id, bool ext, uint8_t len, const uint8_t data[8], uint32_t now_ms)
+static void sim_handle_frame(io_sim_t* s, uint32_t id, bool ext, uint8_t len, const uint8_t data[8])
 {
     if (ext) return;
 
@@ -118,9 +118,17 @@ static void sim_handle_frame(io_sim_t* s, uint32_t id, bool ext, uint8_t len, co
         }
         else if (data[0] == LSS_ASSIGN && len == 8 && memcmp(&data[1], s->uuid, 6) == 0)
         {
-            s->node = data[7];
-            s->state = s->node ? NODE_STATE_PREOP : NODE_STATE_UNASSIGNED;
-            if (s->node) sim_send_hb(s, now_ms);
+            /* as CanNode: a node that has the number already keeps its state and configuration */
+            if (data[7] != s->node || s->state == NODE_STATE_UNASSIGNED)
+            {
+                s->node = data[7];
+                s->state = s->node ? NODE_STATE_PREOP : NODE_STATE_UNASSIGNED;
+            }
+            uint8_t r[8];
+            memcpy(r, s->uuid, 6);
+            r[6] = s->state;
+            r[7] = s->node;
+            sim_send(s, CAN_EXTID_LSS_REPLY | canUuidLow24(s->uuid), true, 8, r);
         }
         return;
     }
@@ -133,6 +141,7 @@ static void sim_handle_frame(io_sim_t* s, uint32_t id, bool ext, uint8_t len, co
         uint8_t reply[8] = { cmd, data[1], CFG_OK, 0, 0, 0, 0, 0 };
         if (cmd == CFG_BEGIN)
         {
+            s->state = NODE_STATE_PREOP;
             s->expected_mods = data[1];
             s->recv_mods = 0;
             s->checksum = 0;
@@ -236,7 +245,7 @@ static int sim_write_cb(void* ctx, const uint8_t* buf, size_t len)
         uint8_t fdata[8] = { 0 };
         if (serialFrameDecoderFeed(&s->dec, buf[i], &id, &ext, &flen, fdata))
         {
-            sim_handle_frame(s, id, ext, flen, fdata, s->last_tick_ms);
+            sim_handle_frame(s, id, ext, flen, fdata);
         }
     }
     return (int)len;

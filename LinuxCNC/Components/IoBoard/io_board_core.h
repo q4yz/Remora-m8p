@@ -76,6 +76,12 @@ typedef struct
     /* Internal state */
     int32_t  pos_steps;
     int32_t  start_steps;
+    int32_t  target_steps;      /* of the running move: it is over when the board stands there */
+    double   target_speed;
+    uint32_t cmd_ms;            /* last target / stop sent */
+    int      cmd_tries;
+    bool     stopping;          /* a stop was sent, the board still reports it moving */
+    bool     stop_hard;
     bool     board_moving;
     bool     board_on_input;
     bool     follow_inhibited; /* set when a move preempts follow; cleared when follow.enable drops */
@@ -122,7 +128,7 @@ typedef struct io_transport
 {
     void*  ctx;
     int  (*write_bytes)(void* ctx, const uint8_t* buf, size_t len);
-    int  (*read_bytes)(void* ctx, uint8_t* buf, size_t max_len);
+    int  (*read_bytes)(void* ctx, uint8_t* buf, size_t max_len);   /* < 0: the port is gone */
 } io_transport_t;
 
 typedef enum
@@ -153,7 +159,9 @@ typedef struct
     int         motor_count;
 
     /* Top-level HAL pins */
-    bool     connected;     /* out */
+    bool     connected;     /* out: the node reports RUNNING */
+    uint32_t rx_errors;     /* out: frames the node received damaged, since its reset */
+    uint32_t firmware;      /* out: the node's git commit (first 8 digits), 0: unknown */
     bool     enable;        /* in (E-stop gate) */
     bool     abort;         /* in */
 
@@ -166,7 +174,13 @@ typedef struct
     uint8_t  node_uuid[6];
     uint8_t  node_id;
     int      cfg_mod_idx;
-    uint16_t cfg_checksum;
+    int      cfg_tries;     /* repeats of the current CONFIG frame */
+    uint32_t hold_ms;       /* the node refused the configuration: wait this long */
+    uint8_t  cfg_error;     /* the refusal last logged */
+    uint32_t last_run_ms;   /* last heartbeat with state RUNNING */
+    int      info_tries;    /* COMMANDs since the connect, -1: answered */
+    bool     version_logged;
+    bool     firmware_logged;
     uint32_t last_tx_ms;
     uint32_t last_rx_ms;
     uint32_t last_cmd_ms;
@@ -180,12 +194,20 @@ typedef struct
     bool     dec_overflow;
 
     io_transport_t transport;
+    void   (*log)(const char* text);    /* one line, may be NULL */
 } io_board_t;
 
+#ifdef __cplusplus
+extern "C" {
+#endif
 void io_board_init(io_board_t* b);
 bool io_board_parse_pin(const char* s, uint8_t* out_pin);
 bool io_board_parse_args(io_board_t* b, int argc, char** argv);
 void io_board_step(io_board_t* b, uint32_t now_ms);
+
+#ifdef __cplusplus
+}
+#endif
 
 /* Protocol-level simulator (io_board_sim.c) */
 typedef struct io_sim io_sim_t;

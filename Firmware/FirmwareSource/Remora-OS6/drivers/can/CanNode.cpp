@@ -519,7 +519,8 @@ void CanNode::baseTick()
     for (int i = 0; i < this->tmcCount; i++) this->tmc[i].tick();
 
     // PWM: high from the period start for onTicks, written on the edges only
-    for (int i = 0; i < CAN_NODE_PWM; i++)
+    // (every loop here runs over the configured slots only: 40000 times a second)
+    for (int i = 0; i < this->pwmCount; i++)
     {
         canNodePwm_t& p = this->pwm[i];
         if (!p.active) continue;
@@ -532,7 +533,7 @@ void CanNode::baseTick()
         }
     }
 
-    for (int i = 0; i < CAN_NODE_JOINTS; i++)
+    for (int i = 0; i < this->jointCount; i++)
     {
         canNodeJoint_t& j = this->joints[i];
         if (!j.active) continue;
@@ -562,7 +563,7 @@ void CanNode::baseTick()
         j.count = forward ? j.count + 1 : j.count - 1;
     }
 
-    for (int i = 0; i < CAN_NODE_POS_MOTORS; i++)
+    for (int i = 0; i < this->posMotorCount; i++)
     {
         canNodePosMotor_t& pm = this->posMotors[i];
         if (!pm.active) continue;

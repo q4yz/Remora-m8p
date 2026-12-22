@@ -3,21 +3,25 @@
  * Remora IO board (REMORA_SERIAL_NODE).
  *
  *   loadusr -Wn io-<name> io-board --name=<name> --serial=/dev/ttyUSB0 \
- *       [--baud=1000000] [--period=10] [--sim] \
+ *       [--baud=250000] [--period=10] [--sim] \
  *       --input=pa5=PA_5:2 --output=pb4=PB_4:0 --analog=pc5=PC_5 \
  *       --motor=ams-slot-0=PC_2,PB_9,PC_3:0:0:145.45:500
  *
  * Build on target (install_hal_components.sh):
- *   gcc -std=c99 -O2 -Wall -I/usr/include/linuxcnc \
+ *   gcc -std=gnu99 -DULAPI -O2 -Wall -I/usr/include/linuxcnc \
  *       -I../../Firmware/FirmwareSource/Remora-OS6/drivers/can \
  *       -o io-board io-board.c io_board_core.c io_board_sim.c \
  *       -llinuxcnchal -lm
  */
 
 #define _POSIX_C_SOURCE 200809L
+#ifndef ULAPI
+#define ULAPI                       /* hal.h: a userspace component */
+#endif
 
 #include "io_board_core.h"
 
+#include <asm/termbits.h>            /* termios2: any baud rate; not together with <termios.h> */
 #include <errno.h>
 #include <fcntl.h>
 #include <hal.h>
@@ -25,7 +29,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <termios.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -44,54 +48,33 @@ static uint32_t monotonic_ms(void)
     return (uint32_t)((uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000));
 }
 
-static speed_t baud_to_speed(int baud)
-{
-    switch (baud)
-    {
-        case 115200:  return B115200;
-        case 230400:  return B230400;
-#ifdef B460800
-        case 460800:  return B460800;
-#endif
-#ifdef B500000
-        case 500000:  return B500000;
-#endif
-#ifdef B921600
-        case 921600:  return B921600;
-#endif
-#ifdef B1000000
-        case 1000000: return B1000000;
-#endif
-#ifdef B2000000
-        case 2000000: return B2000000;
-#endif
-        default:      return B115200;
-    }
-}
-
 typedef struct
 {
     int fd;
 } serial_ctx_t;
 
+static void serial_close_port(serial_ctx_t* s)
+{
+    if (s->fd >= 0) close(s->fd);
+    s->fd = -1;
+}
+
 static int serial_open_port(const char* dev, int baud)
 {
-    int fd = open(dev, O_RDWR | O_NOCTTY | O_NONBLOCK);
+    int fd = open(dev, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return -1;
-    struct termios t;
+    struct termios2 t;
     memset(&t, 0, sizeof(t));
-    if (tcgetattr(fd, &t) != 0) { close(fd); return -1; }
-    t.c_cflag = CS8 | CREAD | CLOCAL;
+    if (ioctl(fd, TCGETS2, &t) != 0) { close(fd); return -1; }
+    t.c_cflag = CS8 | CREAD | CLOCAL | BOTHER;
     t.c_iflag = IGNPAR;
     t.c_oflag = 0;
     t.c_lflag = 0;
-    t.c_cc[VMIN] = 0;
+    t.c_ispeed = (speed_t)baud;
+    t.c_ospeed = (speed_t)baud;
+    t.c_cc[VMIN] = 1;               /* with O_NONBLOCK: EAGAIN without data, 0 only when it hung up */
     t.c_cc[VTIME] = 0;
-    speed_t sp = baud_to_speed(baud);
-    cfsetispeed(&t, sp);
-    cfsetospeed(&t, sp);
-    tcflush(fd, TCIOFLUSH);
-    if (tcsetattr(fd, TCSANOW, &t) != 0) { close(fd); return -1; }
+    if (ioctl(fd, TCSETSF2, &t) != 0) { close(fd); return -1; }
     return fd;
 }
 
@@ -100,7 +83,7 @@ static int serial_write_cb(void* ctx, const uint8_t* buf, size_t len)
     serial_ctx_t* s = (serial_ctx_t*)ctx;
     if (s->fd < 0) return -1;
     ssize_t r = write(s->fd, buf, len);
-    return (r < 0) ? -1 : (int)r;
+    return (r < 0) ? -1 : (int)r;   /* a port that is gone: the next read closes it */
 }
 
 static int serial_read_cb(void* ctx, uint8_t* buf, size_t max_len)
@@ -108,8 +91,18 @@ static int serial_read_cb(void* ctx, uint8_t* buf, size_t max_len)
     serial_ctx_t* s = (serial_ctx_t*)ctx;
     if (s->fd < 0) return 0;
     ssize_t r = read(s->fd, buf, max_len);
-    if (r < 0) return (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : -1;
-    return (int)r;
+    if (r > 0) return (int)r;
+    if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return 0;
+    serial_close_port(s);           /* unplugged: main() opens it again */
+    return -1;
+}
+
+static char g_comp_name[64];
+
+static void log_line(const char* text)
+{
+    fprintf(stderr, "%s: %s\n", g_comp_name, text);
+    fflush(stderr);
 }
 
 typedef struct
@@ -129,6 +122,8 @@ typedef struct
 typedef struct
 {
     hal_bit_t*   connected;
+    hal_u32_t*   rx_errors;
+    hal_u32_t*   firmware;
     hal_bit_t*   enable;
     hal_bit_t*   abort;
 
@@ -195,8 +190,8 @@ int main(int argc, char** argv)
         return 2;
     }
 
-    char comp_name[64];
-    snprintf(comp_name, sizeof(comp_name), "io-%s", board.board_name);
+    char* comp_name = g_comp_name;
+    snprintf(comp_name, sizeof(g_comp_name), "io-%s", board.board_name);
     for (char* p = comp_name; *p; p++) if (*p == '_') *p = '-';
 
     int comp_id = hal_init(comp_name);
@@ -212,6 +207,8 @@ int main(int argc, char** argv)
 
     int r = 0;
     r |= hal_pin_bit_newf(HAL_OUT, &hp->connected, comp_id, "%s.connected", comp_name);
+    r |= hal_pin_u32_newf(HAL_OUT, &hp->rx_errors, comp_id, "%s.rx-errors", comp_name);
+    r |= hal_pin_u32_newf(HAL_OUT, &hp->firmware, comp_id, "%s.firmware", comp_name);
     r |= hal_pin_bit_newf(HAL_IN, &hp->enable, comp_id, "%s.enable", comp_name);
     r |= hal_pin_bit_newf(HAL_IN, &hp->abort, comp_id, "%s.abort", comp_name);
     for (int i = 0; i < board.input_count; i++)
@@ -249,6 +246,7 @@ int main(int argc, char** argv)
 
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
+    board.log = log_line;
 
     io_sim_t* sim = NULL;
     serial_ctx_t ser = { -1 };
@@ -259,21 +257,33 @@ int main(int argc, char** argv)
     }
     else
     {
-        ser.fd = serial_open_port(board.serial_dev, board.baud_rate);
         board.transport.ctx = &ser;
         board.transport.write_bytes = serial_write_cb;
         board.transport.read_bytes = serial_read_cb;
     }
 
+    bool open_failed = false;
+    uint32_t last_open = monotonic_ms() - 1000u;
     struct timespec sleep_ts = { 0, (long)board.period_ms * 1000000L };
 
     while (!g_stop)
     {
         uint32_t now = monotonic_ms();
 
-        if (!sim && ser.fd < 0 && board.serial_dev[0])
+        if (!sim && ser.fd < 0 && (now - last_open) >= 200u)
         {
+            last_open = now;
             ser.fd = serial_open_port(board.serial_dev, board.baud_rate);
+            if (ser.fd >= 0)
+            {
+                open_failed = false;
+                fprintf(stderr, "%s: %s open, %d baud\n", comp_name, board.serial_dev, board.baud_rate);
+            }
+            else if (!open_failed)
+            {
+                open_failed = true;
+                fprintf(stderr, "%s: cannot open %s: %s, trying again\n", comp_name, board.serial_dev, strerror(errno));
+            }
         }
 
         board.enable = *hp->enable != 0;
@@ -293,6 +303,8 @@ int main(int argc, char** argv)
         io_board_step(&board, now);
 
         *hp->connected = board.connected ? 1 : 0;
+        *hp->rx_errors = board.rx_errors;
+        *hp->firmware = board.firmware;
         for (int i = 0; i < board.input_count; i++) *hp->inputs[i] = board.inputs[i].value ? 1 : 0;
         for (int i = 0; i < board.analog_count; i++) *hp->analogs[i] = board.analogs[i].value;
         for (int i = 0; i < board.motor_count; i++)
@@ -312,7 +324,7 @@ int main(int argc, char** argv)
     }
 
     if (sim) io_sim_destroy(sim);
-    if (ser.fd >= 0) close(ser.fd);
+    serial_close_port(&ser);
     hal_exit(comp_id);
     return 0;
 }

@@ -100,6 +100,14 @@ void canIoConfigure(uint8_t pin, bool output, uint8_t modifier, bool level)
     GPIO_TypeDef* port = portOf(pin);
     if (!port) return;
     clockOn(port);
+#ifdef TARGET_STM32F1
+    // PA15, PB3 and PB4 belong to JTAG after a reset (SWD on PA13 / PA14 stays)
+    if (pin == CAN_PIN(0, 15) || pin == CAN_PIN(1, 3) || pin == CAN_PIN(1, 4))
+    {
+        __HAL_RCC_AFIO_CLK_ENABLE();
+        __HAL_AFIO_REMAP_SWJ_NOJTAG();
+    }
+#endif
 
     uint16_t mask = (uint16_t)(1u << CAN_PIN_NUMBER(pin));
     if (output) HAL_GPIO_WritePin(port, mask, level ? GPIO_PIN_SET : GPIO_PIN_RESET);     // no glitch when it turns on

@@ -70,6 +70,9 @@ jobs:
         target: [MANTA8, MANTA8_DEBUG, EBB42, EBB_SB2209, EBB_SERIAL_TEST, OCTOPUS_446, OCTOPUS_446_DEBUG, OCTOPUS_429, MANTA8_V2, MANTA8_V2_DEBUG, MANTA8_V2_SPI_HEADER, MANTA8_V2_SPI_HEADER_DEBUG, CREALITY_V431, MANTA8_V2_AMS]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # build.sh: the last commit that changed the firmware
+          filter: blob:none
 
       # mbed-os is a gitlink without .gitmodules: fetch exactly the pinned upstream commit
       - name: mbed-os commit

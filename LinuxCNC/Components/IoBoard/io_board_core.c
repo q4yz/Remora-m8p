@@ -5,14 +5,30 @@
 #include "serialFrame.h"
 
 #include <ctype.h>
+#include <inttypes.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define IO_LINK_TIMEOUT_MS  500u
-#define IO_RETRY_MS         80u
+#define IO_RETRY_MS         80u     /* IDENTIFY / ASSIGN */
+#define IO_CFG_REPLY_MS     50u     /* a CONFIG frame without reply is sent again after this */
+#define IO_CFG_RETRIES      5
 #define IO_COMMAND_MS       20u
+#define IO_MOTOR_RETRY_MS   100u    /* a target / stop the board does not follow is sent again */
+#define IO_MOTOR_RETRIES    5
+
+static void io_log(const io_board_t* b, const char* fmt, ...)
+{
+    if (!b->log) return;
+    char text[200];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    b->log(text);
+}
 
 static void port_init(io_cmd_port_t* p)
 {
@@ -25,7 +41,7 @@ void io_board_init(io_board_t* b)
 {
     memset(b, 0, sizeof(*b));
     snprintf(b->board_name, sizeof(b->board_name), "io");
-    b->baud_rate = 1000000;
+    b->baud_rate = SERIAL_NODE_BAUD_DEFAULT;
     b->period_ms = 10;
     b->node_id = 1;
     b->enable = true;
@@ -198,7 +214,7 @@ bool io_board_parse_args(io_board_t* b, int argc, char** argv)
         }
     }
     if (b->period_ms < 2) b->period_ms = 2;
-    if (b->baud_rate <= 0) b->baud_rate = 1000000;
+    if (b->baud_rate <= 0) b->baud_rate = SERIAL_NODE_BAUD_DEFAULT;
     return true;
 }
 
@@ -268,7 +284,7 @@ static void build_module_record(const io_board_t* b, int idx, uint8_t out[6])
     }
 }
 
-static void send_pos_target(io_board_t* b, const io_motor_t* m, int32_t target_steps, double speed_mm_s)
+static void send_pos_target(io_board_t* b, io_motor_t* m, uint32_t now_ms, int32_t target_steps, double speed_mm_s)
 {
     uint8_t d[8];
     d[0] = (uint8_t)((POS_CMD_TARGET << 4) | (m->local_idx & 0x07u));
@@ -283,11 +299,16 @@ static void send_pos_target(io_board_t* b, const io_motor_t* m, int32_t target_s
     uint32_t acc_code = (acc_hz <= 0.0) ? 0u : (uint32_t)(acc_hz / 200.0 + 0.5);
     if (acc_code > 255u) acc_code = 255u;
     d[7] = (uint8_t)acc_code;
+    m->stopping = false;
+    m->cmd_ms = now_ms;
     send_frame(b, CAN_ID_POS_CMD + b->node_id, false, 8, d);
 }
 
-static void send_pos_stop(io_board_t* b, const io_motor_t* m, bool hard)
+static void send_pos_stop(io_board_t* b, io_motor_t* m, uint32_t now_ms, bool hard)
 {
+    m->stopping = true;
+    m->stop_hard = hard;
+    m->cmd_ms = now_ms;
     uint8_t d[8] = { 0 };
     d[0] = (uint8_t)((POS_CMD_STOP << 4) | (m->local_idx & 0x07u));
     d[1] = hard ? 1u : 0u;
@@ -339,14 +360,14 @@ static void finish_port(io_cmd_port_t* p, bool error, int err_code, bool on_sens
     }
 }
 
-static void abort_all_motors(io_board_t* b, int err_code, bool hard)
+static void abort_all_motors(io_board_t* b, uint32_t now_ms, int err_code, bool hard)
 {
     for (int i = 0; i < b->motor_count; i++)
     {
         io_motor_t* m = &b->motors[i];
         if (m->moving || m->mode != IO_MODE_IDLE)
         {
-            if (b->connected) send_pos_stop(b, m, hard);
+            if (b->connected) send_pos_stop(b, m, now_ms, hard);
             m->board_moving = false;
             m->moving = false;
             m->mode = IO_MODE_IDLE;
@@ -367,7 +388,7 @@ static void abort_all_motors(io_board_t* b, int err_code, bool hard)
     b->follow.active_motor_idx = -1;
 }
 
-static void handle_port_start(io_board_t* b, io_cmd_port_t* p, bool is_program)
+static void handle_port_start(io_board_t* b, uint32_t now_ms, io_cmd_port_t* p, bool is_program)
 {
     int gid = (int)llround(p->motor);
     int idx = find_motor_by_global_id(b, gid);
@@ -403,7 +424,7 @@ static void handle_port_start(io_board_t* b, io_cmd_port_t* p, bool is_program)
         /* Program start preempts any manual move */
         int midx = b->manual.active_motor_idx;
         double moved = (midx >= 0) ? (b->motors[midx].pos_steps - b->motors[midx].start_steps) / b->motors[midx].steps_per_mm : 0.0;
-        if (midx >= 0) send_pos_stop(b, &b->motors[midx], false);
+        if (midx >= 0) send_pos_stop(b, &b->motors[midx], now_ms, false);
         finish_port(&b->manual, true, IO_ERR_ABORTED, false, moved);
     }
 
@@ -452,10 +473,13 @@ static void handle_port_start(io_board_t* b, io_cmd_port_t* p, bool is_program)
     p->active_motor_idx = idx;
     p->active_stop_mode = stop_mode;
 
-    send_pos_target(b, m, m->pos_steps + delta, p->speed);
+    m->target_steps = m->pos_steps + delta;
+    m->target_speed = p->speed;
+    m->cmd_tries = 0;
+    send_pos_target(b, m, now_ms, m->target_steps, p->speed);
 }
 
-static void service_port(io_board_t* b, io_cmd_port_t* p, bool is_program)
+static void service_port(io_board_t* b, uint32_t now_ms, io_cmd_port_t* p, bool is_program)
 {
     if (p->pending_done && !p->start)
     {
@@ -468,7 +492,7 @@ static void service_port(io_board_t* b, io_cmd_port_t* p, bool is_program)
 
     if (rising)
     {
-        handle_port_start(b, p, is_program);
+        handle_port_start(b, now_ms, p, is_program);
     }
 
     if (p->active && p->active_motor_idx >= 0)
@@ -478,13 +502,29 @@ static void service_port(io_board_t* b, io_cmd_port_t* p, bool is_program)
         if ((p->active_stop_mode == IO_STOP_ON_TRUE && m->stop_ext) ||
             (p->active_stop_mode == IO_STOP_ON_FALSE && !m->stop_ext))
         {
-            send_pos_stop(b, m, true);
+            send_pos_stop(b, m, now_ms, true);
             m->board_moving = false;
             m->moving = false;
             m->on_input = true;
             m->mode = IO_MODE_IDLE;
             double moved = (m->pos_steps - m->start_steps) / m->steps_per_mm;
             finish_port(p, false, IO_ERR_OK, true, moved);
+            return;
+        }
+        if (!m->board_moving && m->pos_steps != m->target_steps && !m->board_on_input)
+        {
+            /* Standing, but not there: the board's status from before the target, or the target was
+             * lost. It is absolute, sending it again does no harm. */
+            if ((now_ms - m->cmd_ms) < IO_MOTOR_RETRY_MS) return;
+            if (++m->cmd_tries > IO_MOTOR_RETRIES)
+            {
+                io_log(b, "motor %s does not start, move given up", m->name);
+                m->moving = false;
+                m->mode = IO_MODE_IDLE;
+                finish_port(p, true, IO_ERR_LINK, false, (m->pos_steps - m->start_steps) / m->steps_per_mm);
+                return;
+            }
+            send_pos_target(b, m, now_ms, m->target_steps, m->target_speed);
             return;
         }
         if (!m->board_moving)
@@ -498,7 +538,7 @@ static void service_port(io_board_t* b, io_cmd_port_t* p, bool is_program)
     }
 }
 
-static void service_follow(io_board_t* b)
+static void service_follow(io_board_t* b, uint32_t now_ms)
 {
     bool en = b->follow.enable && b->enable && !b->abort && b->connected;
     if (!b->follow.enable)
@@ -514,7 +554,7 @@ static void service_follow(io_board_t* b)
             io_motor_t* m = &b->motors[b->follow.active_motor_idx];
             if (m->mode == IO_MODE_FOLLOW)
             {
-                if (b->connected) send_pos_stop(b, m, false);
+                if (b->connected) send_pos_stop(b, m, now_ms, false);
                 m->mode = IO_MODE_IDLE;
             }
             b->follow.active_motor_idx = -1;
@@ -537,7 +577,7 @@ static void service_follow(io_board_t* b)
             io_motor_t* prev = &b->motors[b->follow.active_motor_idx];
             if (prev->mode == IO_MODE_FOLLOW)
             {
-                send_pos_stop(b, prev, false);
+                send_pos_stop(b, prev, now_ms, false);
                 prev->mode = IO_MODE_IDLE;
             }
         }
@@ -553,116 +593,228 @@ static void service_follow(io_board_t* b)
     {
         b->follow.last_sent_target = b->follow.target;
         /* Follow speed generous enough to track extruder + trim smoothly */
-        send_pos_target(b, m, target_steps, 50.0);
+        send_pos_target(b, m, now_ms, target_steps, 50.0);
     }
     b->follow.prev_enable = true;
 }
 
+/* ---- Link and configuration ------------------------------------------- */
+
+/* The node does not run our configuration (any more): nothing moves, every input reads low. */
+static void link_down(io_board_t* b, uint32_t now_ms, const char* why)
+{
+    bool was = b->connected;
+    b->connected = false;
+    for (int i = 0; i < b->input_count; i++) b->inputs[i].value = false;
+    if (!was) return;
+    io_log(b, "link down: %s", why);
+    abort_all_motors(b, now_ms, IO_ERR_LINK, true);
+}
+
+static void link_up(io_board_t* b)
+{
+    if (!b->connected) io_log(b, "connected");
+    b->connected = true;
+}
+
+/* The CONFIG frame of the current state, first time or repeated: the node takes both. */
+static void send_config(io_board_t* b, uint32_t now_ms)
+{
+    uint8_t d[8] = { 0 };
+    if (b->proto_state == IO_PROTO_CFG_BEGIN)
+    {
+        d[0] = CFG_BEGIN;
+        d[1] = (uint8_t)total_modules(b);
+    }
+    else if (b->proto_state == IO_PROTO_CFG_MODULE)
+    {
+        d[0] = CFG_MODULE;
+        d[1] = (uint8_t)b->cfg_mod_idx;
+        build_module_record(b, b->cfg_mod_idx, &d[2]);
+    }
+    else
+    {
+        uint16_t sum = 0;
+        for (int i = 0; i < total_modules(b); i++)
+        {
+            uint8_t rec[6];
+            build_module_record(b, i, rec);
+            sum = canConfigChecksum(sum, rec);
+        }
+        d[0] = CFG_END;
+        d[1] = (uint8_t)total_modules(b);
+        d[2] = (uint8_t)(sum & 0xFFu);
+        d[3] = (uint8_t)(sum >> 8);
+    }
+    send_frame(b, CAN_ID_CONFIG + b->node_id, false, 8, d);
+    b->last_tx_ms = now_ms;
+}
+
+static void config_state(io_board_t* b, uint32_t now_ms, io_proto_state_t state)
+{
+    b->proto_state = state;
+    b->cfg_tries = 0;
+    send_config(b, now_ms);
+}
+
+static void restart(io_board_t* b, uint32_t now_ms, uint32_t hold_ms)
+{
+    b->proto_state = IO_PROTO_IDENTIFY;
+    b->hold_ms = hold_ms;
+    b->last_tx_ms = now_ms;
+}
+
+static void send_assign(io_board_t* b, uint32_t now_ms)
+{
+    uint8_t assign[8];
+    assign[0] = LSS_ASSIGN;
+    memcpy(&assign[1], b->node_uuid, 6);
+    assign[7] = b->node_id;
+    send_frame(b, CAN_ID_LSS, false, 8, assign);
+    b->last_tx_ms = now_ms;
+}
+
+static void handle_config_reply(io_board_t* b, uint8_t len, const uint8_t data[8], uint32_t now_ms)
+{
+    uint8_t cmd = data[0];
+    if (cmd == CFG_INFO)
+    {
+        if (len < 8 || b->info_tries < 0) return;
+        b->info_tries = -1;
+        uint32_t commit = canGetUint24(&data[3]) | ((uint32_t)data[6] << 24);
+        if (b->firmware_logged && commit == b->firmware) return;
+        b->firmware_logged = true;
+        b->firmware = commit;
+        if (b->firmware)
+            io_log(b, "firmware %08" PRIx32 "%s", b->firmware, (data[7] & CFG_INFO_DIRTY) ? " with changed files" : "");
+        else
+            io_log(b, "firmware: commit unknown");
+        return;
+    }
+
+    /* only the reply to the frame sent last: a repeated frame is answered twice */
+    uint8_t want = b->proto_state == IO_PROTO_CFG_BEGIN ? CFG_BEGIN
+                 : b->proto_state == IO_PROTO_CFG_MODULE ? CFG_MODULE
+                 : b->proto_state == IO_PROTO_CFG_END ? CFG_END : 0;
+    uint8_t index = (uint8_t)(cmd == CFG_MODULE ? b->cfg_mod_idx : total_modules(b));
+    if (cmd != want || data[1] != index) return;
+
+    uint8_t status = data[2];
+    if (status != CFG_OK)
+    {
+        if (status != b->cfg_error)
+        {
+            char pin[6];
+            b->cfg_error = status;
+            if (cmd == CFG_MODULE)
+                io_log(b, "module %d (%s) refused: %s", index + 1, canPinName(len > 3 ? data[3] : CAN_PIN_NONE, pin),
+                       canConfigError(status));
+            else
+                io_log(b, "configuration refused: %s", canConfigError(status));
+        }
+        restart(b, now_ms, CAN_CONFIG_RESTART_MS);
+        return;
+    }
+    if (cmd == CFG_END)
+    {
+        b->proto_state = IO_PROTO_RUNNING;
+        b->cfg_error = CFG_OK;
+        b->last_run_ms = now_ms;            /* the next heartbeat says so itself */
+        b->info_tries = 0;                  /* asked at every connect: it may have been flashed */
+        for (int i = 0; i < b->motor_count; i++)
+        {
+            /* the node counts from 0 again */
+            io_motor_t* m = &b->motors[i];
+            m->pos_steps = 0;
+            m->position_mm = 0.0;
+            m->board_moving = false;
+            m->moving = false;
+            m->stopping = false;
+        }
+        link_up(b);
+        send_command(b);
+        b->last_cmd_ms = now_ms;
+        return;
+    }
+    if (cmd == CFG_MODULE) b->cfg_mod_idx++;
+    else b->cfg_mod_idx = 0;
+    config_state(b, now_ms, b->cfg_mod_idx < total_modules(b) ? IO_PROTO_CFG_MODULE : IO_PROTO_CFG_END);
+}
+
+static void handle_heartbeat(io_board_t* b, uint8_t len, const uint8_t data[8], uint32_t now_ms)
+{
+    uint8_t st = data[0];
+    if (len >= 2 && data[1] != CAN_PROTOCOL_VERSION && !b->version_logged)
+    {
+        b->version_logged = true;
+        io_log(b, "the node speaks protocol version %d, this io-board %d: flash the node's firmware or update io-board",
+               data[1], CAN_PROTOCOL_VERSION);
+    }
+    if (len >= 4) b->rx_errors = (uint32_t)data[2] | ((uint32_t)data[3] << 8);
+
+    if (b->proto_state == IO_PROTO_ASSIGN)
+    {
+        config_state(b, now_ms, IO_PROTO_CFG_BEGIN);        /* it has our number, in whatever state it is */
+    }
+    else if (b->proto_state == IO_PROTO_RUNNING)
+    {
+        if (st == NODE_STATE_RUNNING)
+        {
+            b->last_run_ms = now_ms;
+            link_up(b);
+        }
+        else if (st == NODE_STATE_SAFE)
+        {
+            /* it does not hear our COMMANDs; it runs again with the next one that arrives */
+            b->last_run_ms = now_ms;
+            link_down(b, now_ms, "the node hears no commands (safe state)");
+        }
+        else
+        {
+            link_down(b, now_ms, "the node lost its configuration");
+            restart(b, now_ms, 0);
+        }
+    }
+}
+
 static void handle_rx_frame(io_board_t* b, uint32_t id, bool ext, uint8_t len, const uint8_t data[8], uint32_t now_ms)
 {
-    b->last_rx_ms = now_ms;
-
-    if (ext && (id & CAN_EXTID_LSS_MASK) == CAN_EXTID_LSS_REPLY && len == 8)
+    if (ext)
     {
-        if (b->proto_state == IO_PROTO_IDENTIFY)
+        if ((id & CAN_EXTID_LSS_MASK) != CAN_EXTID_LSS_REPLY || len != 8) return;
+        if (b->proto_state == IO_PROTO_IDENTIFY && !b->hold_ms)
         {
             memcpy(b->node_uuid, data, 6);
             b->proto_state = IO_PROTO_ASSIGN;
-            uint8_t assign[8];
-            assign[0] = LSS_ASSIGN;
-            memcpy(&assign[1], b->node_uuid, 6);
-            assign[7] = b->node_id;
-            send_frame(b, CAN_ID_LSS, false, 8, assign);
-            b->last_tx_ms = now_ms;
+            send_assign(b, now_ms);
+        }
+        else if (b->proto_state == IO_PROTO_ASSIGN && data[7] == b->node_id && !memcmp(b->node_uuid, data, 6))
+        {
+            /* confirmed. A node that kept its number (LinuxCNC restarted) stays RUNNING or SAFE. */
+            config_state(b, now_ms, IO_PROTO_CFG_BEGIN);
+        }
+        else if (b->proto_state == IO_PROTO_RUNNING && data[7] != b->node_id)
+        {
+            link_down(b, now_ms, "the node was reset");
+            restart(b, now_ms, 0);
         }
         return;
     }
 
-    if (ext) return;
-
     if (id == (uint32_t)(CAN_ID_HEARTBEAT + b->node_id) && len >= 1)
     {
-        uint8_t st = data[0];
-        if (b->proto_state == IO_PROTO_ASSIGN && st == NODE_STATE_PREOP)
-        {
-            b->proto_state = IO_PROTO_CFG_BEGIN;
-            b->cfg_mod_idx = 0;
-            b->cfg_checksum = 0;
-            uint8_t d[8] = { CFG_BEGIN, (uint8_t)total_modules(b), 0, 0, 0, 0, 0, 0 };
-            send_frame(b, CAN_ID_CONFIG + b->node_id, false, 8, d);
-            b->last_tx_ms = now_ms;
-        }
-        else if (b->proto_state == IO_PROTO_RUNNING && st == NODE_STATE_UNASSIGNED)
-        {
-            /* Board rebooted */
-            b->connected = false;
-            b->proto_state = IO_PROTO_IDENTIFY;
-        }
+        handle_heartbeat(b, len, data, now_ms);
         return;
     }
 
     if (id == (uint32_t)(CAN_ID_CONFIG_REPLY + b->node_id) && len >= 3)
     {
-        uint8_t cmd = data[0];
-        uint8_t status = data[2];
-        if (status != CFG_OK)
-        {
-            b->proto_state = IO_PROTO_IDENTIFY;
-            b->connected = false;
-            return;
-        }
-        if (cmd == CFG_BEGIN && b->proto_state == IO_PROTO_CFG_BEGIN)
-        {
-            if (total_modules(b) == 0)
-            {
-                b->proto_state = IO_PROTO_CFG_END;
-                uint8_t d[8] = { CFG_END, 0, 0, 0, 0, 0, 0, 0 };
-                send_frame(b, CAN_ID_CONFIG + b->node_id, false, 8, d);
-            }
-            else
-            {
-                b->proto_state = IO_PROTO_CFG_MODULE;
-                b->cfg_mod_idx = 0;
-                uint8_t rec[6];
-                build_module_record(b, 0, rec);
-                for (int k = 0; k < 6; k++) b->cfg_checksum = (uint16_t)(b->cfg_checksum + rec[k]);
-                uint8_t d[8] = { CFG_MODULE, 0, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5] };
-                send_frame(b, CAN_ID_CONFIG + b->node_id, false, 8, d);
-            }
-            b->last_tx_ms = now_ms;
-        }
-        else if (cmd == CFG_MODULE && b->proto_state == IO_PROTO_CFG_MODULE)
-        {
-            b->cfg_mod_idx++;
-            if (b->cfg_mod_idx < total_modules(b))
-            {
-                uint8_t rec[6];
-                build_module_record(b, b->cfg_mod_idx, rec);
-                for (int k = 0; k < 6; k++) b->cfg_checksum = (uint16_t)(b->cfg_checksum + rec[k]);
-                uint8_t d[8] = { CFG_MODULE, (uint8_t)b->cfg_mod_idx, rec[0], rec[1], rec[2], rec[3], rec[4], rec[5] };
-                send_frame(b, CAN_ID_CONFIG + b->node_id, false, 8, d);
-            }
-            else
-            {
-                b->proto_state = IO_PROTO_CFG_END;
-                uint8_t d[8] = {
-                    CFG_END, (uint8_t)total_modules(b),
-                    (uint8_t)(b->cfg_checksum & 0xFFu), (uint8_t)((b->cfg_checksum >> 8) & 0xFFu),
-                    0, 0, 0, 0
-                };
-                send_frame(b, CAN_ID_CONFIG + b->node_id, false, 8, d);
-            }
-            b->last_tx_ms = now_ms;
-        }
-        else if (cmd == CFG_END && b->proto_state == IO_PROTO_CFG_END)
-        {
-            b->proto_state = IO_PROTO_RUNNING;
-            b->connected = true;
-            send_command(b);
-            b->last_cmd_ms = now_ms;
-        }
+        handle_config_reply(b, len, data, now_ms);
         return;
     }
+
+    /* process data only from a node that runs our configuration */
+    if (!b->connected) return;
 
     if (id == (uint32_t)(CAN_ID_STATUS + b->node_id) && len >= 2)
     {
@@ -697,6 +849,11 @@ static void handle_rx_frame(io_board_t* b, uint32_t id, bool ext, uint8_t len, c
             m->board_moving = (data[0] & POS_ST_MOVING) != 0;
             m->board_on_input = (data[0] & POS_ST_ON_INPUT) != 0;
             m->moving = m->board_moving;
+            if (!m->board_moving) m->stopping = false;
+            else if (m->stopping && (now_ms - m->cmd_ms) >= IO_MOTOR_RETRY_MS)
+            {
+                send_pos_stop(b, m, now_ms, m->stop_hard);      /* the stop was lost (or it still brakes) */
+            }
         }
     }
 }
@@ -707,22 +864,33 @@ void io_board_step(io_board_t* b, uint32_t now_ms)
     if (b->transport.read_bytes)
     {
         uint8_t buf[256];
-        int n = b->transport.read_bytes(b->transport.ctx, buf, sizeof(buf));
         serialFrameDecoder_t dec;
         memcpy(dec.buf, b->dec_buf, sizeof(dec.buf));
         dec.pos = b->dec_pos;
         dec.esc = b->dec_esc;
         dec.overflow = b->dec_overflow;
         dec.errors = 0;
-        for (int i = 0; i < n; i++)
+        int n;
+        int budget = 64;
+        while (budget-- && (n = b->transport.read_bytes(b->transport.ctx, buf, sizeof(buf))) != 0)
         {
-            uint32_t id = 0;
-            bool ext = false;
-            uint8_t len = 0;
-            uint8_t data[8] = { 0 };
-            if (serialFrameDecoderFeed(&dec, buf[i], &id, &ext, &len, data))
+            if (n < 0)
             {
-                handle_rx_frame(b, id, ext, len, data, now_ms);
+                serialFrameDecoderInit(&dec);
+                if (b->proto_state != IO_PROTO_IDENTIFY) restart(b, now_ms, 0);
+                link_down(b, now_ms, "the serial port is gone");
+                break;
+            }
+            for (int i = 0; i < n; i++)
+            {
+                uint32_t id = 0;
+                bool ext = false;
+                uint8_t len = 0;
+                uint8_t data[8] = { 0 };
+                if (serialFrameDecoderFeed(&dec, buf[i], &id, &ext, &len, data))
+                {
+                    handle_rx_frame(b, id, ext, len, data, now_ms);
+                }
             }
         }
         memcpy(b->dec_buf, dec.buf, sizeof(dec.buf));
@@ -732,62 +900,77 @@ void io_board_step(io_board_t* b, uint32_t now_ms)
     }
 
     /* 2. Protocol state machine / link watchdog */
-    if (b->proto_state != IO_PROTO_RUNNING)
+    uint32_t since_tx = now_ms - b->last_tx_ms;
+    if (b->proto_state == IO_PROTO_IDENTIFY)
     {
-        if ((now_ms - b->last_tx_ms) >= IO_RETRY_MS || b->last_tx_ms == 0)
+        if (b->last_tx_ms == 0 || since_tx >= (b->hold_ms ? b->hold_ms : IO_RETRY_MS))
         {
-            if (b->proto_state == IO_PROTO_IDENTIFY)
-            {
-                uint8_t d[8] = { LSS_IDENTIFY, 0, 0, 0, 0, 0, 0, 0 };
-                send_frame(b, CAN_ID_LSS, false, 8, d);
-            }
-            else if (b->proto_state == IO_PROTO_ASSIGN)
-            {
-                uint8_t assign[8];
-                assign[0] = LSS_ASSIGN;
-                memcpy(&assign[1], b->node_uuid, 6);
-                assign[7] = b->node_id;
-                send_frame(b, CAN_ID_LSS, false, 8, assign);
-            }
-            else
-            {
-                b->proto_state = IO_PROTO_IDENTIFY;
-            }
+            uint8_t d[8] = { LSS_IDENTIFY, 0, 0, 0, 0, 0, 0, 0 };
+            b->hold_ms = 0;
+            b->cfg_tries = 0;
+            send_frame(b, CAN_ID_LSS, false, 8, d);
             b->last_tx_ms = now_ms;
         }
     }
-    else
+    else if (b->proto_state == IO_PROTO_ASSIGN)
     {
-        if ((now_ms - b->last_rx_ms) > IO_LINK_TIMEOUT_MS)
+        if (since_tx >= IO_RETRY_MS)
         {
-            b->connected = false;
-            b->proto_state = IO_PROTO_IDENTIFY;
-            for (int i = 0; i < b->input_count; i++) b->inputs[i].value = false;
-            abort_all_motors(b, IO_ERR_LINK, true);
+            if (++b->cfg_tries > IO_CFG_RETRIES) restart(b, now_ms, 0);     /* another board now? */
+            else send_assign(b, now_ms);
         }
-        else if ((now_ms - b->last_cmd_ms) >= IO_COMMAND_MS)
+    }
+    else if (b->proto_state != IO_PROTO_RUNNING)
+    {
+        if (since_tx >= IO_CFG_REPLY_MS)
         {
-            send_command(b);
-            b->last_cmd_ms = now_ms;
+            if (++b->cfg_tries > IO_CFG_RETRIES) restart(b, now_ms, 0);
+            else send_config(b, now_ms);
+        }
+    }
+    else if ((now_ms - b->last_run_ms) > CAN_NODE_TIMEOUT_MS)
+    {
+        link_down(b, now_ms, "no answer from the node");
+        restart(b, now_ms, 0);
+    }
+    else if ((now_ms - b->last_cmd_ms) >= IO_COMMAND_MS)
+    {
+        send_command(b);
+        b->last_cmd_ms = now_ms;
+        /* which firmware: asked three times, 400 ms apart; without an answer after that, and the
+         * link still up, it is an older one */
+        if (b->info_tries >= 0 && b->info_tries < 60)
+        {
+            if (b->info_tries % 20 == 0)
+            {
+                uint8_t d[8] = { CFG_INFO, 0, 0, 0, 0, 0, 0, 0 };
+                send_frame(b, CAN_ID_CONFIG + b->node_id, false, 8, d);
+            }
+            if (++b->info_tries == 60)
+            {
+                b->firmware = 0;
+                if (!b->firmware_logged) io_log(b, "the node does not report its firmware commit (older firmware)");
+                b->firmware_logged = true;
+            }
         }
     }
 
     /* 3. E-stop gate and abort edge */
     if (!b->enable && b->prev_enable)
     {
-        abort_all_motors(b, IO_ERR_GATED, true);
+        abort_all_motors(b, now_ms, IO_ERR_GATED, true);
         if (b->connected) send_command(b);
     }
     b->prev_enable = b->enable;
 
     if (b->abort && !b->prev_abort)
     {
-        abort_all_motors(b, IO_ERR_ABORTED, false);
+        abort_all_motors(b, now_ms, IO_ERR_ABORTED, false);
     }
     b->prev_abort = b->abort;
 
     /* 4. Service program command port, manual command port, and feed-assist follow */
-    service_port(b, &b->cmd, true);
-    service_port(b, &b->manual, false);
-    service_follow(b);
+    service_port(b, now_ms, &b->cmd, true);
+    service_port(b, now_ms, &b->manual, false);
+    service_follow(b, now_ms);
 }

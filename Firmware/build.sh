@@ -43,11 +43,18 @@ TARGETS=(
     # the same board with the SPI link on its "SPI" header (SPI3, CS PA15) instead of EXP2
     "MANTA8_V2_SPI_HEADER|MANTA8_V2|-D BOARD_LINK_SPI_HEADER=1|BUILD/MANTA8_V2_SPI_HEADER|STM32H723/BTT_MANTA_M8P_V2_SPI_HEADER"
     "MANTA8_V2_SPI_HEADER_DEBUG|MANTA8_V2|-D BOARD_LINK_SPI_HEADER=1 -D REMORA_DEBUG=1|BUILD/MANTA8_V2_SPI_HEADER_DEBUG|STM32H723/BTT_MANTA_M8P_V2_SPI_HEADER_DEBUG"
-    # AMS nodes (ams/AMS_PROTOCOL.md): a filament changer driven by the host over a UART.
-    # Creality V4.3.1 (STM32F103RE, Ender-3 V2 Neo), and the Manta M8P V2 on its console UART
+    # Serial IO nodes: driven by the host's io-board component over a UART (e.g. a filament
+    # changer). Creality V4.3.1 (STM32F103RE, Ender-3 V2 Neo), and the Manta M8P V2
     "CREALITY_V431|CREALITY_V431||BUILD/CREALITY_V431|STM32F103/CREALITY_V431_AMS"
     "MANTA8_V2_AMS|MANTA8_V2|-D REMORA_SERIAL_NODE=1|BUILD/MANTA8_V2_AMS|STM32H723/BTT_MANTA_M8P_V2_AMS"
 )
+
+# the serial nodes report the commit they were built from (CFG_INFO): the last one that changed the
+# firmware's source, so that committing the binaries does not make them out of date
+src=(. ":(exclude)mbed-os")
+commit=$(git log -1 --format=%H -- "${src[@]}" 2>/dev/null | cut -c1-8)
+dirty=0
+[ -n "$(git status --porcelain --ignore-submodules=all -- "${src[@]}" 2>/dev/null)" ] && dirty=1
 
 failed=()
 for t in "${TARGETS[@]}"; do
@@ -56,6 +63,11 @@ for t in "${TARGETS[@]}"; do
     built=$((built + 1))
 
     echo "== $name"
+    case "$name" in
+        CREALITY_V431|MANTA8_V2_AMS)
+            opts="$opts -D REMORA_GIT_COMMIT=0x${commit:-0}u -D REMORA_GIT_DIRTY=$dirty"
+            echo "   commit ${commit:-unknown}$([ $dirty = 1 ] && echo ', changed files')" ;;
+    esac
     log=$(mktemp)
     # --build only for folders that are not the mbed default
     buildopt=""

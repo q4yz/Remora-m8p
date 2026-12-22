@@ -77,6 +77,11 @@
 #define CFG_BEGIN               0x01        // byte 1 module count; outputs go to their safe state, pins released
 #define CFG_MODULE              0x02        // byte 1 index, byte 2 module type, bytes 3-7 module data
 #define CFG_END                 0x03        // byte 1 module count, bytes 2-3 checksum: node applies, state RUNNING
+#define CFG_INFO                0x04        // which firmware: answered in any state once the node has a number.
+                                            // Older nodes do not answer. The reply has 8 bytes: CFG_INFO, 0,
+                                            // CFG_OK, the git commit (first 8 digits, u32 little endian; 0:
+                                            // unknown), CFG_INFO_* flags
+#define CFG_INFO_DIRTY          0x01        // built from changed files
 // CONFIG REPLY node -> hub: byte 0 command, byte 1 index (count for BEGIN / END), byte 2 status, byte 3 detail
 
 // CONFIG REPLY status

@@ -5,6 +5,14 @@
 #include <string.h>
 #include <math.h>
 
+// Firmware/build.sh sets both
+#ifndef REMORA_GIT_COMMIT
+#define REMORA_GIT_COMMIT   0
+#endif
+#ifndef REMORA_GIT_DIRTY
+#define REMORA_GIT_DIRTY    0
+#endif
+
 
 bool CanNode::sendLssReply()
 {
@@ -243,6 +251,22 @@ void CanNode::handleConfig(const canFrame_t& frame)
 
     switch (c.cmd)
     {
+        case CFG_INFO:
+        {
+            const uint32_t commit = REMORA_GIT_COMMIT;
+            canFrame_t f;
+            f.id = CAN_ID_CONFIG_REPLY + this->node;
+            f.extended = false;
+            f.len = 8;
+            f.data[0] = CFG_INFO;
+            f.data[1] = 0;
+            f.data[2] = CFG_OK;
+            memcpy(&f.data[3], &commit, 4);
+            f.data[7] = REMORA_GIT_DIRTY ? CFG_INFO_DIRTY : 0;
+            this->can->send(f);
+            return;
+        }
+
         case CFG_BEGIN:
             if (c.index > CAN_MODULES_MAX)
             {

@@ -9,9 +9,9 @@
 
     Wire format inside SLIP delimiters (0xC0):
       Standard ID (extended == 0):
-        [id_lo, id_hi, len, data[0..len-1], crc8]
+        [len, id_lo, id_hi, data[0..len-1], crc8]
       Extended ID (extended == 1):
-        [id0, id1, id2, id3, 0x80 | len, data[0..len-1], crc8]
+        [0x80 | len, id0, id1, id2, id3, data[0..len-1], crc8]
 
     CRC-8 uses polynomial 0x07 (init 0x00) over all preceding payload bytes.
 ************************************************************************/
@@ -19,6 +19,11 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+
+// The line speed, for both ends: the only place it is set. The node's is fixed; io-board's --baud
+// (baud_rate in the machine config) must be the same. 40 us per byte, 25 kB/s: ten times what the
+// node protocol needs.
+#define SERIAL_NODE_BAUD_DEFAULT    250000
 
 #define SLIP_END        0xC0u
 #define SLIP_ESC        0xDBu

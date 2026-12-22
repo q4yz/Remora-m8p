@@ -4,20 +4,30 @@
 #ifdef REMORA_SERIAL_NODE
 
 #include "mbed.h"
+#include "configuration.h"          // family.h: REMORA_HAS_NODE_UART
 #include "CanBus.h"
 #include "serialFrame.h"
 
-#define SERIAL_NODE_BAUD_DEFAULT    1000000
-
 /***********************************************************************
     Serial transport implementing CanBus over a UART (e.g. CH340 USB on
-    Creality V4.3.1, USART1 PA9 / PA10 at 1 Mbaud). Lets CanNode run the
-    full Remora module catalog on boards without a CAN controller.
+    Creality V4.3.1, USART1 PA9 / PA10), SERIAL_NODE_BAUD_DEFAULT. Lets
+    CanNode run the full Remora module catalog on boards without a CAN
+    controller.
+
+    With REMORA_HAS_NODE_UART the family moves the bytes by DMA
+    (drivers/nodeUart/nodeUart.h). A UART without FIFO needs that: one
+    interrupt per byte comes too late behind the step tick, and received
+    bytes are lost. Other families use mbed's BufferedSerial.
 ************************************************************************/
 class SerialCanBus : public CanBus
 {
     private:
+        PinName tx;
+        PinName rx;
+        int baud;
+#ifndef REMORA_HAS_NODE_UART
         BufferedSerial uart;
+#endif
         serialFrameDecoder_t decoder;
         uint32_t txCount;
         uint32_t rxCount;
