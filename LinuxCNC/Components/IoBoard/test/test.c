@@ -19,6 +19,23 @@ static void advance(io_board_t* b, io_sim_t* sim, uint32_t* now_ms, int steps, u
     }
 }
 
+/* one call of the NGC subs: start until acknowledged, then until done or for `steps` */
+static void call(io_board_t* b, io_sim_t* sim, uint32_t* now, double motor, double distance, double speed,
+                 int stop_mode, int steps)
+{
+    b->cmd.motor = motor;
+    b->cmd.distance = distance;
+    b->cmd.speed = speed;
+    b->cmd.stop_mode = stop_mode;
+    b->cmd.start = true;
+    advance(b, sim, now, 1, 10);
+    CHECK(!b->cmd.done, "every command is acknowledged");
+    b->cmd.start = false;
+    advance(b, sim, now, 1, 10);
+    while (!b->cmd.done && steps--) advance(b, sim, now, 1, 10);
+}
+#define RESULT(err, code) (b.cmd.done && b.cmd.error == (err) && (int)b.cmd.error_code == (code))
+
 int main(void)
 {
     io_board_t b;
@@ -31,9 +48,11 @@ int main(void)
         "--output=pb4=PB_4:0",
         "--analog=pc5=PC_5",
         "--motor=ams-slot-0=PC_2,PB_9,PC_3:0:0:100:500",
+        "--motor=io-stepper-rewind=PB_6,PB_5,PC_3:0:10:6.4:500",
+        "--others=4,11",
     };
-    CHECK(io_board_parse_args(&b, 7, argv), "parse CLI args");
-    CHECK(b.input_count == 1 && b.output_count == 1 && b.analog_count == 1 && b.motor_count == 1, "counts");
+    CHECK(io_board_parse_args(&b, 9, argv), "parse CLI args");
+    CHECK(b.input_count == 1 && b.output_count == 1 && b.analog_count == 1 && b.motor_count == 2, "counts");
 
     io_sim_t* sim = io_sim_create();
     io_sim_attach(sim, &b.transport);
@@ -143,6 +162,81 @@ int main(void)
     b.cmd.start = false;
     advance(&b, sim, &now, 10, 10);
     CHECK(b.cmd.done == true && b.cmd.error == false, "program move completes cleanly");
+
+    /* 8. A started move runs beside a program move on another motor, each with its own result */
+    const io_motor_t* rewind = &b.motors[1];
+    call(&b, sim, &now, 10, 100, 50, 10, 2);
+    CHECK(RESULT(false, IO_ERR_OK) && rewind->mode == IO_MODE_MOVE, "start returns while the motor runs");
+    call(&b, sim, &now, 0, -20, 50, 0, 100);
+    CHECK(RESULT(false, IO_ERR_OK) && fabs(b.cmd.moved + 20) < 0.1, "io_move reports its own motor");
+    CHECK(rewind->mode == IO_MODE_MOVE && rewind->moving, "and leaves the started one running");
+    call(&b, sim, &now, 10, 5, 50, 10, 2);
+    CHECK(RESULT(true, IO_ERR_BUSY), "a second start is refused");
+    call(&b, sim, &now, 10, 5, 50, 0, 2);
+    CHECK(RESULT(true, IO_ERR_BUSY), "a move on it too");
+    call(&b, sim, &now, 10, 0, 0.1, 20, 100);
+    CHECK(RESULT(true, IO_ERR_LINK) && b.cmd.moved > 1 && rewind->mode == IO_MODE_MOVE, "a wait times out, the motor runs on");
+    call(&b, sim, &now, 10, 0, 10, 20, 500);
+    CHECK(RESULT(false, IO_ERR_OK) && fabs(b.cmd.moved - 100) < 0.2, "wait returns the whole length");
+    call(&b, sim, &now, 10, 0, 10, 20, 2);
+    CHECK(RESULT(false, IO_ERR_OK) && fabs(b.cmd.moved - 100) < 0.2, "a second wait too");
+
+    /* 9. Feed-follow and a started move */
+    b.follow.enable = true;
+    advance(&b, sim, &now, 2, 10);
+    call(&b, sim, &now, 10, 100, 50, 10, 2);
+    b.follow.target += 5;
+    advance(&b, sim, &now, 20, 10);
+    CHECK(b.motors[0].mode == IO_MODE_FOLLOW && rewind->mode == IO_MODE_MOVE, "follow and a started move, both run");
+
+    /* 10. Stop: that motor only */
+    call(&b, sim, &now, 10, 0, 0, 30, 50);
+    CHECK(RESULT(false, IO_ERR_OK) && b.cmd.moved > 1 && b.cmd.moved < 99 && !rewind->moving, "stop reports the length");
+    CHECK(b.motors[0].mode == IO_MODE_FOLLOW, "the other motor follows on");
+    call(&b, sim, &now, 10, 0, 0, 30, 2);
+    CHECK(RESULT(false, IO_ERR_OK), "stopping a standing motor is no error");
+    b.follow.enable = false;
+    advance(&b, sim, &now, 1, 10);
+
+    /* 11. The stop sensor ends a started move */
+    call(&b, sim, &now, 10, 100, 50, 11, 2);
+    advance(&b, sim, &now, 20, 10);
+    b.motors[1].stop_ext = true;
+    advance(&b, sim, &now, 2, 10);
+    b.motors[1].stop_ext = false;
+    call(&b, sim, &now, 10, 0, 10, 20, 2);
+    CHECK(RESULT(false, IO_ERR_OK) && b.cmd.on_sensor && b.cmd.moved > 1 && b.cmd.moved < 99, "ends at the sensor");
+
+    /* 12. Abort and E-stop reach a started move, also while waiting for it */
+    for (int estop = 0; estop < 2; estop++)
+    {
+        call(&b, sim, &now, 10, 100, 50, 10, 2);
+        call(&b, sim, &now, 10, 0, 100, 20, 5);
+        CHECK(!b.cmd.done, "waiting");
+        if (estop) b.enable = false; else b.abort = true;
+        advance(&b, sim, &now, 2, 10);
+        CHECK(RESULT(true, estop ? IO_ERR_GATED : IO_ERR_ABORTED) && !rewind->moving, "abort / E-stop ends it");
+        call(&b, sim, &now, 10, 100, 50, 10, 2);
+        CHECK(b.cmd.error && rewind->mode == IO_MODE_IDLE, "no start until it is over");
+        b.enable = true;
+        b.abort = false;
+        advance(&b, sim, &now, 2, 10);
+    }
+
+    /* 13. The other boards' motors are theirs, an unknown one is an error */
+    call(&b, sim, &now, 11, 5, 50, 0, 2);
+    CHECK(RESULT(false, IO_ERR_OK) && b.cmd.moved == 0, "acknowledged without a result");
+    call(&b, sim, &now, 7, 5, 50, 0, 2);
+    CHECK(RESULT(true, IO_ERR_NO_MOTOR), "nobody has motor 7");
+
+    /* 14. A manual move is refused on a motor that a started move runs */
+    call(&b, sim, &now, 10, 50, 50, 10, 2);
+    b.manual.motor = 10;
+    b.manual.distance = 5;
+    b.manual.start = true;
+    advance(&b, sim, &now, 1, 10);
+    b.manual.start = false;
+    CHECK(b.manual.error && (int)b.manual.error_code == IO_ERR_BUSY && rewind->mode == IO_MODE_MOVE, "manual refused");
 
     io_sim_destroy(sim);
     return fails ? 1 : 0;

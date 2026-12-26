@@ -276,6 +276,70 @@ static void moveTests()
     CHECK(!r.node->getPosMotorMoving(0) && r.host.connected);
 }
 
+/* two motors with one enable pin, on the firmware's own node logic */
+static void parallelTest()
+{
+    std::vector<std::string> args = ARGS;
+    args.push_back("--motor=rewind=PB_6,PB_5,PC_3:0:10:6.4:500");
+    Rig r(args);
+    r.msUntil(true, 1000);
+    CHECK(r.host.connected && r.node->getModuleCount() == 5);
+    r.run(100);
+    auto start = [&] {
+        r.host.cmd.motor = 10;
+        r.host.cmd.distance = 400;
+        r.host.cmd.speed = 60;
+        r.host.cmd.stop_mode = 10;
+        r.host.cmd.start = true;
+        r.run(20);
+        r.host.cmd.start = false;
+        r.run(20);
+        CHECK(r.host.cmd.done && !r.host.cmd.error);
+    };
+    start();
+    r.move(-20, 60);
+    r.run(100);
+    CHECK(r.node->getPosMotorMoving(0) && r.node->getPosMotorMoving(1));
+    r.run(1000);
+    CHECK(r.host.cmd.done && !r.host.cmd.error && fabs(r.host.cmd.moved + 20) < 0.001);
+    CHECK(r.node->getPosMotorMoving(1));
+    r.run(8000);
+    CHECK(!r.node->getPosMotorMoving(1) && r.node->getPosMotorPosition(1) == 2560);
+    CHECK(r.host.motors[1].res_moved == 400 && !r.host.motors[1].res_error);
+
+    for (int how = 0; how < 3; how++)
+    {
+        start();
+        r.move(-100, 20);
+        r.run(100);
+        CHECK(r.node->getPosMotorMoving(0) && r.node->getPosMotorMoving(1));
+        if (how == 0) r.host.abort = true;
+        else if (how == 1) r.host.enable = false;
+        else r.gone = true;
+        r.run(600);
+        CHECK(!r.node->getPosMotorMoving(0) && !r.node->getPosMotorMoving(1));
+        CHECK(r.host.cmd.done && r.host.cmd.error && r.host.motors[1].res_error);
+        r.host.abort = false;
+        r.host.enable = true;
+        r.gone = false;
+        CHECK(r.msUntil(true, 1000) < 1000);
+        r.run(100);
+    }
+
+    /* io_move_stop: brakes on the ramp, reports where it stands */
+    int32_t from = r.node->getPosMotorPosition(1);
+    start();
+    r.run(1000);
+    r.loseStops = 1;
+    r.host.cmd.stop_mode = 30;
+    r.host.cmd.start = true;
+    r.run(20);
+    r.host.cmd.start = false;
+    r.run(1000);
+    CHECK(r.host.cmd.done && !r.host.cmd.error && !r.node->getPosMotorMoving(1) && r.loseStops == 0);
+    CHECK(fabs(r.host.cmd.moved - (r.node->getPosMotorPosition(1) - from) / 6.4) < 0.001 && r.host.cmd.moved < 200);
+}
+
 static void refusedTest()
 {
     logged.clear();
@@ -381,6 +445,7 @@ int main(int, char** argv)
     srand(1);
     linkTests();
     moveTests();
+    parallelTest();
     refusedTest();
     programTest(argv[1]);
     return fails ? 1 : 0;

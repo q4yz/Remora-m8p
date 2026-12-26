@@ -10,18 +10,27 @@
 #define IO_MAX_ANALOGS  4
 #define IO_MAX_MOTORS   8
 #define IO_NAME_MAX     48
+#define IO_MAX_OTHERS   32
 
 /* Fixed error codes matching LinuxCNC_UI core/motion_io.py */
 #define IO_ERR_OK       0
 #define IO_ERR_NO_MOTOR 1
 #define IO_ERR_GATED    2
 #define IO_ERR_ABORTED  3
-#define IO_ERR_LINK     4
+#define IO_ERR_LINK     4       /* also: a wait that timed out */
+#define IO_ERR_BUSY     5       /* the motor still runs another move */
 
 /* Stop modes matching core/motion_io.py */
 #define IO_STOP_NONE     0
 #define IO_STOP_ON_TRUE  1
 #define IO_STOP_ON_FALSE 2
+
+/* What the program port does: the tens of its stop-mode (io_move_start.ngc, _wait, _stop).
+ * WAIT: speed is the timeout in s, distance 0. */
+#define IO_OP_MOVE       0      /* move, done when it is over */
+#define IO_OP_START      1      /* start the move, done when it is accepted */
+#define IO_OP_WAIT       2      /* done when the motor's move is over, with its result */
+#define IO_OP_STOP       3      /* stop the motor, done when it stands */
 
 /* Motor modes (reported on <motor>.mode) */
 #define IO_MODE_IDLE    0
@@ -54,6 +63,9 @@ typedef struct
     double   value;     /* HAL out (0..1) */
 } io_analog_t;
 
+/* who started a motor's move */
+enum { IO_OWNER_NONE = 0, IO_OWNER_CMD, IO_OWNER_MANUAL, IO_OWNER_START };
+
 typedef struct
 {
     char     name[IO_NAME_MAX];
@@ -80,6 +92,13 @@ typedef struct
     double   target_speed;
     uint32_t cmd_ms;            /* last target / stop sent */
     int      cmd_tries;
+    int      owner;             /* of the running move: IO_OWNER_* */
+    int      stop_mode;
+    bool     halting;           /* ends when the motor stands, wherever that is */
+    bool     res_error;         /* result of the last move */
+    int      res_code;
+    bool     res_on_sensor;
+    double   res_moved;
     bool     stopping;          /* a stop was sent, the board still reports it moving */
     bool     stop_hard;
     bool     board_moving;
@@ -106,10 +125,11 @@ typedef struct
 
     /* Internal handshake state */
     bool     prev_start;
-    bool     active;
+    bool     active;            /* waits for active_motor_idx's move */
     bool     pending_done;
     int      active_motor_idx;
-    int      active_stop_mode;
+    bool     has_deadline;      /* IO_OP_WAIT */
+    uint32_t deadline_ms;
 } io_cmd_port_t;
 
 typedef struct
@@ -157,6 +177,9 @@ typedef struct
     int         analog_count;
     io_motor_t  motors[IO_MAX_MOTORS];
     int         motor_count;
+    int         others[IO_MAX_OTHERS];  /* motors on other boards: their commands are not ours */
+    int         other_count;
+    bool        others_all;             /* every number that is not ours */
 
     /* Top-level HAL pins */
     bool     connected;     /* out: the node reports RUNNING */

@@ -139,6 +139,21 @@ static bool parse_analog_arg(io_board_t* b, const char* arg)
     return true;
 }
 
+/* Format: all | id[,id...] */
+static bool parse_others_arg(io_board_t* b, const char* arg)
+{
+    b->others_all = strcmp(arg, "all") == 0;
+    while (!b->others_all && *arg)
+    {
+        char* end = NULL;
+        long id = strtol(arg, &end, 10);
+        if (end == arg || (*end && *end != ',') || b->other_count >= IO_MAX_OTHERS) return false;
+        b->others[b->other_count++] = (int)id;
+        arg = *end ? end + 1 : end;
+    }
+    return true;
+}
+
 /* Format: name=STEP,DIR,ENABLE:flags[:global_id:steps_per_mm:accel] */
 static bool parse_motor_arg(io_board_t* b, const char* arg)
 {
@@ -211,6 +226,10 @@ bool io_board_parse_args(io_board_t* b, int argc, char** argv)
         else if (strncmp(a, "--motor=", 8) == 0)
         {
             if (!parse_motor_arg(b, a + 8)) return false;
+        }
+        else if (strncmp(a, "--others=", 9) == 0)
+        {
+            if (!parse_others_arg(b, a + 9)) return false;
         }
     }
     if (b->period_ms < 2) b->period_ms = 2;
@@ -297,6 +316,7 @@ static void send_pos_target(io_board_t* b, io_motor_t* m, uint32_t now_ms, int32
     d[6] = (uint8_t)((spd10 >> 8) & 0xFFu);
     double acc_hz = m->accel_mm_s2 * m->steps_per_mm;
     uint32_t acc_code = (acc_hz <= 0.0) ? 0u : (uint32_t)(acc_hz / 200.0 + 0.5);
+    if (acc_hz > 0.0 && acc_code == 0u) acc_code = 1u;      /* 0 is no ramp at all */
     if (acc_code > 255u) acc_code = 255u;
     d[7] = (uint8_t)acc_code;
     m->stopping = false;
@@ -339,6 +359,13 @@ static int find_motor_by_global_id(const io_board_t* b, int global_id)
     return -1;
 }
 
+static bool is_other_boards(const io_board_t* b, int global_id)
+{
+    if (b->others_all) return true;
+    for (int i = 0; i < b->other_count; i++) if (b->others[i] == global_id) return true;
+    return false;
+}
+
 static void finish_port(io_cmd_port_t* p, bool error, int err_code, bool on_sensor, double moved)
 {
     p->active = false;
@@ -360,6 +387,33 @@ static void finish_port(io_cmd_port_t* p, bool error, int err_code, bool on_sens
     }
 }
 
+static double moved_mm(const io_motor_t* m)
+{
+    return (m->pos_steps - m->start_steps) / m->steps_per_mm;
+}
+
+static void set_result(io_motor_t* m, bool error, int code, bool on_sensor, double moved)
+{
+    m->res_error = error;
+    m->res_code = code;
+    m->res_on_sensor = on_sensor;
+    m->res_moved = moved;
+}
+
+/* The motor's move is over; a port that waits for it takes the result from the motor. */
+static void end_move(io_motor_t* m, bool error, int code, bool on_sensor)
+{
+    set_result(m, error, code, on_sensor, moved_mm(m));
+    m->mode = IO_MODE_IDLE;
+    m->owner = IO_OWNER_NONE;
+    m->halting = false;
+}
+
+static void finish_with_result(io_cmd_port_t* p, const io_motor_t* m)
+{
+    finish_port(p, m->res_error, m->res_code, m->res_on_sensor, m->res_moved);
+}
+
 static void abort_all_motors(io_board_t* b, uint32_t now_ms, int err_code, bool hard)
 {
     for (int i = 0; i < b->motor_count; i++)
@@ -368,101 +422,20 @@ static void abort_all_motors(io_board_t* b, uint32_t now_ms, int err_code, bool 
         if (m->moving || m->mode != IO_MODE_IDLE)
         {
             if (b->connected) send_pos_stop(b, m, now_ms, hard);
+            if (m->mode == IO_MODE_MOVE) end_move(m, true, err_code, false);
             m->board_moving = false;
             m->moving = false;
             m->mode = IO_MODE_IDLE;
         }
     }
-    if (b->cmd.active)
-    {
-        int idx = b->cmd.active_motor_idx;
-        double moved = (idx >= 0) ? (b->motors[idx].pos_steps - b->motors[idx].start_steps) / b->motors[idx].steps_per_mm : 0.0;
-        finish_port(&b->cmd, true, err_code, false, moved);
-    }
-    if (b->manual.active)
-    {
-        int idx = b->manual.active_motor_idx;
-        double moved = (idx >= 0) ? (b->motors[idx].pos_steps - b->motors[idx].start_steps) / b->motors[idx].steps_per_mm : 0.0;
-        finish_port(&b->manual, true, err_code, false, moved);
-    }
+    if (b->cmd.active) finish_with_result(&b->cmd, &b->motors[b->cmd.active_motor_idx]);
+    if (b->manual.active) finish_with_result(&b->manual, &b->motors[b->manual.active_motor_idx]);
     b->follow.active_motor_idx = -1;
 }
 
-static void handle_port_start(io_board_t* b, uint32_t now_ms, io_cmd_port_t* p, bool is_program)
+/* The port is done when the motor's move is over. */
+static void port_waits(io_cmd_port_t* p, int idx)
 {
-    int gid = (int)llround(p->motor);
-    int idx = find_motor_by_global_id(b, gid);
-    if (idx < 0)
-    {
-        /* Not owned by this board: ignore on program port if multi-board, or error if single */
-        finish_port(p, true, IO_ERR_NO_MOTOR, false, 0.0);
-        return;
-    }
-    if (!b->enable)
-    {
-        finish_port(p, true, IO_ERR_GATED, false, 0.0);
-        return;
-    }
-    if (b->abort)
-    {
-        finish_port(p, true, IO_ERR_ABORTED, false, 0.0);
-        return;
-    }
-    if (!b->connected)
-    {
-        finish_port(p, true, IO_ERR_LINK, false, 0.0);
-        return;
-    }
-    if (!is_program && b->cmd.active)
-    {
-        /* Program port owns the board */
-        finish_port(p, true, IO_ERR_ABORTED, false, 0.0);
-        return;
-    }
-    if (is_program && b->manual.active)
-    {
-        /* Program start preempts any manual move */
-        int midx = b->manual.active_motor_idx;
-        double moved = (midx >= 0) ? (b->motors[midx].pos_steps - b->motors[midx].start_steps) / b->motors[midx].steps_per_mm : 0.0;
-        if (midx >= 0) send_pos_stop(b, &b->motors[midx], now_ms, false);
-        finish_port(&b->manual, true, IO_ERR_ABORTED, false, moved);
-    }
-
-    io_motor_t* m = &b->motors[idx];
-
-    /* 5th-pass rule #4: a commanded move on a following motor ends follow first; no implicit resume */
-    if (m->mode == IO_MODE_FOLLOW)
-    {
-        m->follow_inhibited = true;
-        if (b->follow.active_motor_idx == idx) b->follow.active_motor_idx = -1;
-    }
-
-    int stop_mode = (int)llround(p->stop_mode);
-    /* Level-triggered stop sensor check at start */
-    if ((stop_mode == IO_STOP_ON_TRUE && m->stop_ext) ||
-        (stop_mode == IO_STOP_ON_FALSE && !m->stop_ext))
-    {
-        m->mode = IO_MODE_IDLE;
-        m->on_input = true;
-        finish_port(p, false, IO_ERR_OK, true, 0.0);
-        return;
-    }
-
-    int32_t delta = (int32_t)llround(p->distance * m->steps_per_mm);
-    if (delta == 0 || p->speed <= 0.0)
-    {
-        m->mode = IO_MODE_IDLE;
-        finish_port(p, false, IO_ERR_OK, false, 0.0);
-        return;
-    }
-
-    m->start_steps = m->pos_steps;
-    m->on_input = false;
-    m->board_on_input = false;
-    m->board_moving = true;
-    m->moving = true;
-    m->mode = IO_MODE_MOVE;
-
     p->done = false;
     p->pending_done = false;
     p->error = false;
@@ -471,12 +444,173 @@ static void handle_port_start(io_board_t* b, uint32_t now_ms, io_cmd_port_t* p, 
     p->moved = 0.0;
     p->active = true;
     p->active_motor_idx = idx;
-    p->active_stop_mode = stop_mode;
+    p->has_deadline = false;
+}
 
+/* A move that cannot start. The result of a move that still runs stays its own. */
+static void refuse_move(io_cmd_port_t* p, io_motor_t* m, int code)
+{
+    if (m->mode != IO_MODE_MOVE) set_result(m, true, code, false, 0.0);
+    finish_port(p, true, code, false, 0.0);
+}
+
+static void handle_wait(io_board_t* b, uint32_t now_ms, io_cmd_port_t* p, int idx)
+{
+    if (b->motors[idx].mode != IO_MODE_MOVE)
+    {
+        finish_with_result(p, &b->motors[idx]);
+        return;
+    }
+    double seconds = fmax(0.0, fmin(p->speed, 86400.0));
+    port_waits(p, idx);
+    p->has_deadline = true;
+    p->deadline_ms = now_ms + (uint32_t)(seconds * 1000.0);
+}
+
+static void handle_stop(io_board_t* b, uint32_t now_ms, io_cmd_port_t* p, int idx)
+{
+    io_motor_t* m = &b->motors[idx];
+    if (m->mode == IO_MODE_FOLLOW)
+    {
+        m->follow_inhibited = true;     /* no implicit resume, as after a move */
+        if (b->follow.active_motor_idx == idx) b->follow.active_motor_idx = -1;
+        send_pos_stop(b, m, now_ms, false);
+        m->mode = IO_MODE_IDLE;
+    }
+    if (m->mode != IO_MODE_MOVE)
+    {
+        finish_port(p, false, IO_ERR_OK, false, 0.0);
+        return;
+    }
+    send_pos_stop(b, m, now_ms, false);
+    m->halting = true;
+    port_waits(p, idx);
+}
+
+static void handle_port_start(io_board_t* b, uint32_t now_ms, io_cmd_port_t* p, bool is_program)
+{
+    int gid = (int)llround(p->motor);
+    int idx = find_motor_by_global_id(b, gid);
+    if (idx < 0)
+    {
+        /* another board moves it: acknowledged here without a result, or nobody does */
+        bool other = is_program && is_other_boards(b, gid);
+        finish_port(p, !other, other ? IO_ERR_OK : IO_ERR_NO_MOTOR, false, 0.0);
+        return;
+    }
+    io_motor_t* m = &b->motors[idx];
+    int stop_mode = (int)llround(p->stop_mode);
+    int op = is_program ? stop_mode / 10 : IO_OP_MOVE;
+    stop_mode %= 10;
+    if (op == IO_OP_WAIT) { handle_wait(b, now_ms, p, idx); return; }
+    if (op == IO_OP_STOP) { handle_stop(b, now_ms, p, idx); return; }
+
+    if (!b->enable || b->abort || !b->connected)
+    {
+        refuse_move(p, m, !b->enable ? IO_ERR_GATED : b->abort ? IO_ERR_ABORTED : IO_ERR_LINK);
+        return;
+    }
+    if (!is_program && b->cmd.active)
+    {
+        /* Program port owns the board */
+        refuse_move(p, m, IO_ERR_ABORTED);
+        return;
+    }
+    if (is_program && b->manual.active)
+    {
+        /* Program start preempts any manual move */
+        io_motor_t* mm = &b->motors[b->manual.active_motor_idx];
+        send_pos_stop(b, mm, now_ms, false);
+        if (mm->mode == IO_MODE_MOVE) end_move(mm, true, IO_ERR_ABORTED, false);
+        finish_with_result(&b->manual, mm);
+    }
+    /* A move may replace one of its own port (a retry after a timeout), nothing else. */
+    if (m->mode == IO_MODE_MOVE &&
+        (op == IO_OP_START || m->owner != (is_program ? IO_OWNER_CMD : IO_OWNER_MANUAL)))
+    {
+        refuse_move(p, m, IO_ERR_BUSY);
+        return;
+    }
+
+    /* 5th-pass rule #4: a commanded move on a following motor ends follow first; no implicit resume */
+    if (m->mode == IO_MODE_FOLLOW)
+    {
+        m->follow_inhibited = true;
+        if (b->follow.active_motor_idx == idx) b->follow.active_motor_idx = -1;
+    }
+
+    m->start_steps = m->pos_steps;
+    int32_t delta = (int32_t)llround(p->distance * m->steps_per_mm);
+    /* Level-triggered stop sensor check at start */
+    bool on_sensor = (stop_mode == IO_STOP_ON_TRUE && m->stop_ext) ||
+                     (stop_mode == IO_STOP_ON_FALSE && !m->stop_ext);
+    if (on_sensor || delta == 0 || p->speed <= 0.0)
+    {
+        if (on_sensor) m->on_input = true;
+        end_move(m, false, IO_ERR_OK, on_sensor);
+        finish_with_result(p, m);
+        return;
+    }
+
+    m->on_input = false;
+    m->board_on_input = false;
+    m->board_moving = true;
+    m->moving = true;
+    m->mode = IO_MODE_MOVE;
+    m->owner = op == IO_OP_START ? IO_OWNER_START : is_program ? IO_OWNER_CMD : IO_OWNER_MANUAL;
+    m->stop_mode = stop_mode;
+    m->halting = false;
+    set_result(m, false, IO_ERR_OK, false, 0.0);
     m->target_steps = m->pos_steps + delta;
     m->target_speed = p->speed;
     m->cmd_tries = 0;
     send_pos_target(b, m, now_ms, m->target_steps, p->speed);
+
+    if (op == IO_OP_START) finish_port(p, false, IO_ERR_OK, false, 0.0);
+    else port_waits(p, idx);
+}
+
+/* One motor's move, whoever started it. */
+static void service_move(io_board_t* b, uint32_t now_ms, io_motor_t* m)
+{
+    if (m->mode != IO_MODE_MOVE) return;
+    /* External stop sensor (level-triggered) */
+    if ((m->stop_mode == IO_STOP_ON_TRUE && m->stop_ext) ||
+        (m->stop_mode == IO_STOP_ON_FALSE && !m->stop_ext))
+    {
+        send_pos_stop(b, m, now_ms, true);
+        m->board_moving = false;
+        m->moving = false;
+        m->on_input = true;
+        end_move(m, false, IO_ERR_OK, true);
+        return;
+    }
+    if (m->board_moving) return;
+    if (m->halting)
+    {
+        /* a status sent before the board heard the stop does not count */
+        if ((now_ms - m->cmd_ms) < IO_COMMAND_MS * 2) return;
+        end_move(m, false, IO_ERR_OK, false);
+        return;
+    }
+    if (m->pos_steps != m->target_steps && !m->board_on_input)
+    {
+        /* Standing, but not there: the board's status from before the target, or the target was
+         * lost. It is absolute, sending it again does no harm. */
+        if ((now_ms - m->cmd_ms) < IO_MOTOR_RETRY_MS) return;
+        if (++m->cmd_tries > IO_MOTOR_RETRIES)
+        {
+            io_log(b, "motor %s does not start, move given up", m->name);
+            m->moving = false;
+            end_move(m, true, IO_ERR_LINK, false);
+            return;
+        }
+        send_pos_target(b, m, now_ms, m->target_steps, m->target_speed);
+        return;
+    }
+    m->moving = false;
+    m->on_input = m->board_on_input;
+    end_move(m, false, IO_ERR_OK, m->board_on_input);
 }
 
 static void service_port(io_board_t* b, uint32_t now_ms, io_cmd_port_t* p, bool is_program)
@@ -495,46 +629,13 @@ static void service_port(io_board_t* b, uint32_t now_ms, io_cmd_port_t* p, bool 
         handle_port_start(b, now_ms, p, is_program);
     }
 
-    if (p->active && p->active_motor_idx >= 0)
+    if (p->active)
     {
-        io_motor_t* m = &b->motors[p->active_motor_idx];
-        /* External stop sensor (level-triggered) */
-        if ((p->active_stop_mode == IO_STOP_ON_TRUE && m->stop_ext) ||
-            (p->active_stop_mode == IO_STOP_ON_FALSE && !m->stop_ext))
-        {
-            send_pos_stop(b, m, now_ms, true);
-            m->board_moving = false;
-            m->moving = false;
-            m->on_input = true;
-            m->mode = IO_MODE_IDLE;
-            double moved = (m->pos_steps - m->start_steps) / m->steps_per_mm;
-            finish_port(p, false, IO_ERR_OK, true, moved);
-            return;
-        }
-        if (!m->board_moving && m->pos_steps != m->target_steps && !m->board_on_input)
-        {
-            /* Standing, but not there: the board's status from before the target, or the target was
-             * lost. It is absolute, sending it again does no harm. */
-            if ((now_ms - m->cmd_ms) < IO_MOTOR_RETRY_MS) return;
-            if (++m->cmd_tries > IO_MOTOR_RETRIES)
-            {
-                io_log(b, "motor %s does not start, move given up", m->name);
-                m->moving = false;
-                m->mode = IO_MODE_IDLE;
-                finish_port(p, true, IO_ERR_LINK, false, (m->pos_steps - m->start_steps) / m->steps_per_mm);
-                return;
-            }
-            send_pos_target(b, m, now_ms, m->target_steps, m->target_speed);
-            return;
-        }
-        if (!m->board_moving)
-        {
-            m->moving = false;
-            m->on_input = m->board_on_input;
-            m->mode = IO_MODE_IDLE;
-            double moved = (m->pos_steps - m->start_steps) / m->steps_per_mm;
-            finish_port(p, false, IO_ERR_OK, m->board_on_input, moved);
-        }
+        const io_motor_t* m = &b->motors[p->active_motor_idx];
+        if (m->mode != IO_MODE_MOVE)
+            finish_with_result(p, m);
+        else if (p->has_deadline && (int32_t)(now_ms - p->deadline_ms) >= 0)
+            finish_port(p, true, IO_ERR_LINK, false, moved_mm(m));      /* the motor runs on */
     }
 }
 
@@ -969,7 +1070,8 @@ void io_board_step(io_board_t* b, uint32_t now_ms)
     }
     b->prev_abort = b->abort;
 
-    /* 4. Service program command port, manual command port, and feed-assist follow */
+    /* 4. Service the running moves, program command port, manual command port, and feed-assist follow */
+    for (int i = 0; i < b->motor_count; i++) service_move(b, now_ms, &b->motors[i]);
     service_port(b, now_ms, &b->cmd, true);
     service_port(b, now_ms, &b->manual, false);
     service_follow(b, now_ms);
