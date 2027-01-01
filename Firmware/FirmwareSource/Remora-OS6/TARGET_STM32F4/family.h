@@ -42,8 +42,11 @@ static inline uint32_t apb1TimerHz(void)
 
 // the optional interfaces this family implements, in TARGET_STM32F4/drivers/ or the shared TARGET_STM/drivers/
 #define REMORA_HAS_STEP_TIMER       // stepTimer.h: interrupt step generation (TIM12)
-#define REMORA_HAS_TICK_TIMER       // tickTimer.h: the tick of the bit-banged TMC2209 UART (TIM7)
+#define REMORA_HAS_TICK_TIMER       // tickTimer.h: the tick of the bit-banged TMC2209 UART / a node's base thread (TIM7)
 #define REMORA_HAS_NODE_IO          // canNodeIo.h: GPIO / ADC by pin byte (the TMC2209 UART)
+#ifdef REMORA_SERIAL_NODE
+#define REMORA_HAS_NODE_UART        // nodeUart.h: the serial node's link by DMA (USART1)
+#endif
 #define REMORA_HAS_CAN              // CanBus.h: canBusCreate (bxCAN, polled)
 #define REMORA_HAS_LED_CHAIN        // ledChain.h: WS2812 chains (timer + DMA stream)
 #define REMORA_HAS_MCU_TEMP         // mcuTempSensor.h: the internal temperature sensor

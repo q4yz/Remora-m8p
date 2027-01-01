@@ -42,4 +42,16 @@
     { "PF_0",  "8 MHz crystal" },  { "PF_1",  "8 MHz crystal" }, \
     { "PE_8",  "console UART (TX)" }, { "PE_9", "console UART (RX)" },
 
+// Serial IO node build (MANTA8_IO_BOARD, REMORA_SERIAL_NODE): the host link on USART4, EXP2 pin 7
+// (PE8, TX) / EXP1 pin 1 (PE9, RX),
+// through a 3.3 V USB-serial adapter. The node has no console.
+#define NODE_LINK_TX            PE_8
+#define NODE_LINK_RX            PE_9
+
+// pins the node keeps from the host's modules (CAN_PIN(port, pin) of canProtocol.h)
+#define BOARD_NODE_RESERVED_PINS \
+    CAN_PIN(4, 8), CAN_PIN(4, 9),       /* PE8 / PE9 the link */ \
+    CAN_PIN(0, 11), CAN_PIN(0, 12),     /* PA11 / PA12 USB */ \
+    CAN_PIN(5, 0), CAN_PIN(5, 1),       /* PF0 / PF1 crystal */
+
 #endif

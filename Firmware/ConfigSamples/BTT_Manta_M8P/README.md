@@ -70,6 +70,13 @@ loadrt remora-spi PRU_base_freq=40000 SPI_freq=1000000 spi_cs_pin=PC10 reset_pin
 Header pin 17 is 3.3 V, not a GPIO. On a CB1 V2.1 port C runs at 1.8 V: use
 two free 3.3 V GPIOs on another port there.
 
+## As an IO board
+
+Firmware target `MANTA8_IO_BOARD` (`FirmwareBin/STM32G0B1/BTT_MANTA_M8P_IO_BOARD/firmware.bin`): the board
+as a serial IO board for LinuxCNC's `io-board` component instead of the main board. Link at 250000
+baud through a 3.3 V USB-serial adapter: TX PE8 (EXP2 pin 7), RX PE9 (EXP1 pin 1), GND. No
+`config.txt`, the host sends the pins. Not yet run on hardware.
+
 ## Stepper drivers
 
 | Driver | Step | Dir | Enable | UART / CS | Endstop |

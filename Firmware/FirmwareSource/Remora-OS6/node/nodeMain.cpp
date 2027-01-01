@@ -1,6 +1,7 @@
 /***********************************************************************
-    Remora CAN node firmware (targets with the macro REMORA_CAN_NODE:
-    BTT EBB42, BTT EBB SB2209 CAN)
+    Remora node firmware: CAN nodes (targets with the macro REMORA_CAN_NODE:
+    BTT EBB42, BTT EBB SB2209 CAN) and serial IO nodes (REMORA_SERIAL_NODE:
+    the ..._IO_BOARD builds of build.sh, the link is a UART)
 
     Takes its node number and its modules (digital pins, step generators,
     TMC2209 drivers, thermistors, PWM, RGB chains) from the hub and
@@ -40,6 +41,29 @@ static const char* stateName(uint8_t state)
         case NODE_STATE_SAFE:       return "safe";
     }
     return "?";
+}
+#endif
+
+#ifdef REMORA_SERIAL_NODE
+// No console: on some boards mbed's default one is the link's own UART, and the first printf would
+// take the UART over and put text between the frames
+class NoConsole : public mbed::FileHandle
+{
+    public:
+        ssize_t write(const void*, size_t size) override { return size; }
+        ssize_t read(void*, size_t) override { return 0; }
+        off_t seek(off_t, int = SEEK_SET) override { return -ESPIPE; }
+        int close() override { return 0; }
+        int isatty() override { return 1; }
+};
+
+namespace mbed
+{
+    FileHandle* mbed_override_console(int)
+    {
+        static NoConsole console;
+        return &console;
+    }
 }
 #endif
 

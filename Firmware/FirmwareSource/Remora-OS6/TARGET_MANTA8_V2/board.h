@@ -47,9 +47,17 @@
     { "PA_9",  "console UART (USART1 TX, to the core board's UART / TFT header)" }, \
     { "PA_10", "console UART (USART1 RX, from the core board's UART / TFT header)" },
 
-// The AMS node build keeps its host link on UART7, EXP2 pin 7 (PE8, TX) / EXP1 pin 1 (PE7, RX),
+// The serial IO node build (MANTA8_V2_IO_BOARD) keeps its host link on UART7, EXP2 pin 7 (PE8, TX) / EXP1 pin 1 (PE7, RX),
 // a USB-serial adapter; the console (PA9 / PA10) goes to the core board
 #define NODE_LINK_TX            PE_8
 #define NODE_LINK_RX            PE_7
+
+// pins the node keeps from the host's modules (CAN_PIN(port, pin) of canProtocol.h)
+#define BOARD_NODE_RESERVED_PINS \
+    CAN_PIN(4, 8), CAN_PIN(4, 7),       /* PE8 / PE7 the link */ \
+    CAN_PIN(3, 0), CAN_PIN(3, 1),       /* PD0 / PD1 CAN transceiver */ \
+    CAN_PIN(0, 11), CAN_PIN(0, 12),     /* PA11 / PA12 USB */ \
+    CAN_PIN(0, 13), CAN_PIN(0, 14),     /* PA13 / PA14 SWD */ \
+    CAN_PIN(7, 0), CAN_PIN(7, 1),       /* PH0 / PH1 crystal */
 
 #endif

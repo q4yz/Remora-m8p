@@ -24,13 +24,13 @@ static inline uint32_t remoraMillis(void) { return HAL_GetTick(); }
 #define PRU_BASEFREQ            20000
 
 // the timers of the shared STM32 drivers (TARGET_STM/drivers): step timer TIM3; tick timer TIM14 on a
-// hub (TIM6 / TIM7 are the threads), the basic timer TIM6 on a CAN node (no threads, no pins)
+// hub (TIM6 / TIM7 are the threads), the basic timer TIM6 on a node (no threads, no pins)
 #define STEP_TIMER              TIM3
 #define STEP_TIMER_NAME         "TIM3"
 #define STEP_TIMER_IRQ          TIM3_TIM4_IRQn
 #define STEP_TIMER_CLK_ENABLE() __HAL_RCC_TIM3_CLK_ENABLE()
 #define STEP_TIMER_HZ()         SystemCoreClock
-#ifdef REMORA_CAN_NODE
+#if defined(REMORA_CAN_NODE) || defined(REMORA_SERIAL_NODE)
 #define TICK_TIM                TIM6
 #define TICK_TIMER_NAME         "TIM6"
 #define TICK_IRQ                TIM6_DAC_LPTIM1_IRQn
@@ -47,6 +47,9 @@ static inline uint32_t remoraMillis(void) { return HAL_GetTick(); }
 #define REMORA_HAS_STEP_TIMER       // stepTimer.h: interrupt step generation (TIM3)
 #define REMORA_HAS_TICK_TIMER       // tickTimer.h: the tick of the bit-banged TMC2209 UART / a node's base thread
 #define REMORA_HAS_NODE_IO          // canNodeIo.h: GPIO / ADC by pin byte (CAN nodes, the TMC2209 UART)
+#ifdef REMORA_SERIAL_NODE
+#define REMORA_HAS_NODE_UART        // nodeUart.h: the serial node's link by DMA (USART4)
+#endif
 #define REMORA_HAS_CAN              // CanBus.h: canBusCreate (FDCAN)
 #define REMORA_HAS_LED_CHAIN        // ledChain.h: WS2812 chains (timer + DMA)
 #define REMORA_HAS_MCU_TEMP         // mcuTempSensor.h: the internal temperature sensor
