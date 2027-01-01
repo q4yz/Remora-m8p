@@ -96,6 +96,13 @@ e.g. PE15 (EXP2 pin 3, free with this build), PD15 (RGB header) or PD13 / PD12
 (probe header). With this build PA15 / PC10 / PC11 / PC12 are reserved and
 PE11 ... PE14 are free.
 
+## As an IO board
+
+Firmware target `MANTA8_V2_IO_BOARD` (`FirmwareBin/STM32H723/BTT_MANTA_M8P_V2_IO_BOARD/firmware.bin`): the
+board as a serial IO board for LinuxCNC's `io-board` component instead of the main board. Link at
+250000 baud through a 3.3 V USB-serial adapter: TX PE8 (EXP2 pin 7), RX PE7 (EXP1 pin 1), GND. No
+`config.txt`, the host sends the pins. Not yet run on hardware.
+
 ## Stepper drivers
 
 | Driver | Step | Dir | Enable | UART / CS | Endstop |

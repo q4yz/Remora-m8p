@@ -55,7 +55,7 @@ bool tickTimerStart(uint32_t hz, void (*tick)(void))
     TICK_TIM->DIER = TIM_DIER_UIE;
     NVIC_SetVector(TICK_IRQ, (uint32_t)tickIrq);
 #if defined(REMORA_CAN_NODE) || defined(REMORA_SERIAL_NODE)
-    // CAN / AMS node: TICK_IRQ drives CanNode::baseTick() step generation (no stepTimer/SPI NSS)
+    // CAN / serial IO node: TICK_IRQ drives CanNode::baseTick() step generation (no stepTimer/SPI NSS)
     NVIC_SetPriority(TICK_IRQ, 0);
 #else
     // Hub: keep below STEP_TIMER_IRQ (TIM3/TIM12) and SPI NSS (EXTI) at priority 0 to avoid

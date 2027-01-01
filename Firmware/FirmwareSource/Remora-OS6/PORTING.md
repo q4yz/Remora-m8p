@@ -62,7 +62,7 @@ falls back as the table says:
 | `REMORA_HAS_STEP_TIMER` | `drivers/stepScheduler/stepTimer.h`: a one-shot timer interrupt and a busy wait | Stepgen modules in the base thread | `TARGET_STM/drivers/stepTimer` (TIM3, output compare) |
 | `REMORA_HAS_TICK_TIMER` | `drivers/tickTimer/tickTimer.h`: a periodic highest priority interrupt | no CAN node firmware; hub TMC2209 on `TMCStepper` | `TARGET_STM/drivers/tickTimer` (TIM14 hub, TIM6 node) |
 | `REMORA_HAS_NODE_IO` | `drivers/can/canNodeIo.h`: GPIO, ADC, LED chains by pin byte, the unique ID | no CAN node firmware; hub TMC2209 on `TMCStepper` | `TARGET_STM/drivers/nodeIo` |
-| `REMORA_HAS_NODE_UART` | `drivers/nodeUart/nodeUart.h`: the serial node's UART by DMA. Needed where the USART has no FIFO (STM32F1) | the serial node uses mbed's `BufferedSerial` | `TARGET_STM32F1/drivers/nodeUart` |
+| `REMORA_HAS_NODE_UART` | `drivers/nodeUart/nodeUart.h`: the serial node's UART by DMA. Needed where the USART has no FIFO (STM32F1, STM32F4, the G0B1's USART4) | the serial node uses mbed's `BufferedSerial` | `TARGET_STM32G0/drivers/nodeUart`, `TARGET_STM32F4/...`, `TARGET_STM32F1/...` |
 | `REMORA_HAS_CAN` | `drivers/can/CanBus.h`: `CanBus` and `canBusCreate()` | no CAN hub, no node | `drivers/can/RemoraCAN` (FDCAN, polled) |
 | `REMORA_HAS_LED_CHAIN` | `drivers/rgb/ledChain.h`: `LedChain`, `ledChainCreate()` | "RGB" module prints "not supported" | `drivers/ws2812` (timer + DMA) |
 | `REMORA_HAS_MCU_TEMP` | `drivers/mcuTemp/mcuTempSensor.h` | no over temperature shutdown | `drivers/mcuTemp` (ADC registers) |

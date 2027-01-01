@@ -155,7 +155,7 @@ struct Rig
 };
 
 static const std::vector<std::string> ARGS = {
-    "--name=ams", "--input=pa5=PA_5:2", "--output=pa1=PA_1:0", "--analog=pa4=PA_4",
+    "--name=board1", "--input=pa5=PA_5:2", "--output=pa1=PA_1:0", "--analog=pa4=PA_4",
     "--motor=slot-0=PC_2,PB_9,PC_3:0:0:100:500",
 };
 
@@ -343,7 +343,7 @@ static void parallelTest()
 static void refusedTest()
 {
     logged.clear();
-    Rig r({ "--name=ams", "--input=pb0=PB_0:0" });          /* reserved in the simulated board */
+    Rig r({ "--name=board1", "--input=pb0=PB_0:0" });          /* reserved in the simulated board */
     r.run(5000);
     CHECK(!r.host.connected && loggedCount("(PB_0) refused") == 1);
     CHECK(logged.size() == 1);
@@ -409,7 +409,7 @@ static void programTest(const std::string& dir)
     });
     auto until = [&](unsigned char want, int limit) {
         int ms = 0;
-        while (ms < limit && (!pins.count("io-ams.slot-0.stop-ext") || *(hal_bit_t*)pins["io-ams.connected"] != want))
+        while (ms < limit && (!pins.count("io-board1.slot-0.stop-ext") || *(hal_bit_t*)pins["io-board1.connected"] != want))
         { usleep(5000); ms += 5; }
         return ms;
     };

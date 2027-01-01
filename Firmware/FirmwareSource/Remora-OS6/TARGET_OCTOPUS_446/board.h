@@ -39,4 +39,17 @@
     { "PH_0",  "12 MHz crystal" }, { "PH_1", "12 MHz crystal" }, \
     { "PA_9",  "console UART (TX)" }, { "PA_10", "console UART (RX)" },
 
+// Serial IO node build (OCTOPUS_446_IO_BOARD, REMORA_SERIAL_NODE): the host link on USART1, the TFT header,
+// through a 3.3 V USB-serial adapter. The node has no console.
+#define NODE_LINK_TX            PA_9
+#define NODE_LINK_RX            PA_10
+
+// pins the node keeps from the host's modules (CAN_PIN(port, pin) of canProtocol.h)
+#define BOARD_NODE_RESERVED_PINS \
+    CAN_PIN(0, 9), CAN_PIN(0, 10),      /* PA9 / PA10 the link */ \
+    CAN_PIN(3, 0), CAN_PIN(3, 1),       /* PD0 / PD1 CAN transceiver */ \
+    CAN_PIN(0, 11), CAN_PIN(0, 12),     /* PA11 / PA12 USB */ \
+    CAN_PIN(0, 13), CAN_PIN(0, 14),     /* PA13 / PA14 SWD */ \
+    CAN_PIN(7, 0), CAN_PIN(7, 1),       /* PH0 / PH1 crystal */
+
 #endif

@@ -5,7 +5,7 @@
  *   loadusr -Wn io-<name> io-board --name=<name> --serial=/dev/ttyUSB0 \
  *       [--baud=250000] [--period=10] [--sim] \
  *       --input=pa5=PA_5:2 --output=pb4=PB_4:0 --analog=pc5=PC_5 \
- *       --motor=ams-slot-0=PC_2,PB_9,PC_3:0:0:145.45:500
+ *       --motor=feeder-0=PC_2,PB_9,PC_3:0:0:145.45:500
  *
  * Build on target (install_hal_components.sh):
  *   gcc -std=gnu99 -DULAPI -O2 -Wall -I/usr/include/linuxcnc \

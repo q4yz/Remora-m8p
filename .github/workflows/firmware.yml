@@ -10,6 +10,11 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      extra:
+        description: "Also build the debug and test firmware (MANTA8_DEBUG, OCTOPUS_446_DEBUG, EBB_SERIAL_TEST)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -66,8 +71,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # names of the TARGETS table in Firmware/build.sh
-        target: [MANTA8, MANTA8_DEBUG, EBB42, EBB_SB2209, EBB_SERIAL_TEST, OCTOPUS_446, OCTOPUS_446_DEBUG, OCTOPUS_429, MANTA8_V2, MANTA8_V2_DEBUG, MANTA8_V2_SPI_HEADER, MANTA8_V2_SPI_HEADER_DEBUG, CREALITY_V431, MANTA8_V2_AMS]
+        # names of the TARGETS table in Firmware/build.sh (its MANTA8_V2_SPI_HEADER builds are not built here)
+        target: [MANTA8, MANTA8_DEBUG, EBB42, EBB_SB2209, EBB_SERIAL_TEST, OCTOPUS_446, OCTOPUS_446_DEBUG, OCTOPUS_429, MANTA8_V2, MANTA8_V2_DEBUG, CREALITY_V431_IO_BOARD, MANTA8_IO_BOARD, MANTA8_V2_IO_BOARD, OCTOPUS_446_IO_BOARD, OCTOPUS_429_IO_BOARD]
+        # only on request: Actions > firmware > Run workflow, with the box ticked
+        exclude: ${{ fromJSON(inputs.extra && '[]' || '[{"target":"MANTA8_DEBUG"},{"target":"OCTOPUS_446_DEBUG"},{"target":"EBB_SERIAL_TEST"}]') }}
     steps:
       - uses: actions/checkout@v4
         with:

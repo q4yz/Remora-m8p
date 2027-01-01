@@ -42,12 +42,12 @@ int main(void)
     io_board_init(&b);
     char* argv[] = {
         "io-board",
-        "--name=ams",
+        "--name=board1",
         "--sim",
         "--input=pa5=PA_5:2",
         "--output=pb4=PB_4:0",
         "--analog=pc5=PC_5",
-        "--motor=ams-slot-0=PC_2,PB_9,PC_3:0:0:100:500",
+        "--motor=feeder-0=PC_2,PB_9,PC_3:0:0:100:500",
         "--motor=io-stepper-rewind=PB_6,PB_5,PC_3:0:10:6.4:500",
         "--others=4,11",
     };
