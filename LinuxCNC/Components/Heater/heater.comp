@@ -88,7 +88,7 @@ variable int runaway = 0;
 variable int reported = 0;
 
 license "GPL";
-author "LinuxCNC_UI";
+author "Kutter";
 
 function _ fp "Gate the heater output, check its temperature";
 ;;

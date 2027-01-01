@@ -158,7 +158,7 @@ first trigger edge, into a process variable:
 `remora.PV.3` then is `count * 4 + captures` (`captures` counts 0..3 on every capture; exact
 while |count| < 2^22). The probe keeps its "Digital Pin" input as well. An edge counts only after
 the probe was released for 2 ms (chatter at the switching point does not overwrite the capture).
-The probe pin and the Z step generator must be on the same board. LinuxCNC_UI generates the
+The probe pin and the Z step generator must be on the same board. Kutter generates the
 module and uses the latched position for `PROBE_ACCURACY`, the bed mesh and Z tilt.
 
 ## Performance

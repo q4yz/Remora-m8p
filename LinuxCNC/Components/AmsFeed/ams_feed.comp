@@ -38,7 +38,7 @@ variable double hwm = 0.0;
 variable double target_accum = 0.0;
 
 license "GPL";
-author "LinuxCNC_UI";
+author "Kutter";
 
 function _ fp "Update feed-forward target, buffer trim, ratio adaptation, and fault detection";
 ;;
