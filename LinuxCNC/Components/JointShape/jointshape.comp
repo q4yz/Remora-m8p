@@ -75,7 +75,7 @@ variable double phase = 0.0;
 variable double amp_now = 0.0;
 
 license "GPL";
-author "LinuxCNC_UI";
+author "Kutter";
 
 function _ fp "Shape the position";
 ;;

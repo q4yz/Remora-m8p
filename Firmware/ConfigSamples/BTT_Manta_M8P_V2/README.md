@@ -91,7 +91,7 @@ takes the link on the board's 8-pin "SPI" header next to the core board socket
 | GND | 25 | GND | GND |
 
 The header has no spare pin for the reset: wire GPIO25 to another free pin and
-put that pin in `config.txt`'s "Reset Pin" (`board_reset_pin` in LinuxCNC_UI),
+put that pin in `config.txt`'s "Reset Pin" (`board_reset_pin` in Kutter),
 e.g. PE15 (EXP2 pin 3, free with this build), PD15 (RGB header) or PD13 / PD12
 (probe header). With this build PA15 / PC10 / PC11 / PC12 are reserved and
 PE11 ... PE14 are free.

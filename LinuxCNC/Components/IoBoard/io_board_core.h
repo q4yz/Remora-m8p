@@ -12,7 +12,7 @@
 #define IO_NAME_MAX     48
 #define IO_MAX_OTHERS   32
 
-/* Fixed error codes matching LinuxCNC_UI core/motion_io.py */
+/* Fixed error codes matching Kutter core/motion_io.py */
 #define IO_ERR_OK       0
 #define IO_ERR_NO_MOTOR 1
 #define IO_ERR_GATED    2

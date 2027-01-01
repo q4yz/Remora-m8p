@@ -58,7 +58,7 @@ variable double gy0 = 0;
 variable double gy1 = 0;
 
 license "GPL";
-author "LinuxCNC_UI";
+author "Kutter";
 
 function _ fp "Interpolate and ramp the offset";
 ;;

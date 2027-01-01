@@ -100,7 +100,7 @@ driver sockets).
    board's schematic) and `board.h`.
 3. `Firmware/build.sh`: a row in `TARGETS` (and its `FirmwareBin` folder),
    `.github/workflows/firmware.yml`: the name in the matrix.
-4. LinuxCNC_UI: the board's pins and its SPI / reset pins in the profile.
+4. Kutter: the board's pins and its SPI / reset pins in the profile.
 
 ## A new family
 
