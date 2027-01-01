@@ -54,13 +54,16 @@
 #define UPLOAD_CMD_REBOOT   4               // reboot the board
 #define UPLOAD_CMD_ABORT    5               // abandon the upload and reboot
 #define UPLOAD_CMD_INFO     6               // reply: nextOffset = config.txt size, fileCrc = its CRC-32,
-                                            // spare0 = UPLOAD_INFO_*; enters upload mode (stops the
-                                            // threads, they would overwrite the reply), so REBOOT after it
+                                            // spare0 = UPLOAD_INFO_*; answered without stopping the threads
+                                            // (UPLOAD_INFO_RUNNING set), so no reboot is needed if config matches
 
 // INFO reply flags (spare0)
 #define UPLOAD_INFO_CONFIG  0x01            // config.txt was found at boot
 #define UPLOAD_INFO_ERROR   0x02            // it did not load (JSON or board error)
 #define UPLOAD_INFO_NO_SD   0x04            // the SD card could not be mounted at boot (format)
+#define UPLOAD_INFO_RUNNING 0x08            // board stayed running (INFO did not stop threads; no reboot needed)
+
+#define UPLOAD_INFO_TTL_MS  500             // auto-clear non-disruptive INFO TX override if host goes away
 
 // reply status
 #define UPLOAD_ST_OK        1
@@ -126,6 +129,7 @@ class SDUpload
         bool                receiving;      // file transfer in progress
         bool                fileCreated;    // upload.tmp has been created for this transfer
         bool                rebootPending;
+        bool                infoReplyActive;
 
         char                target[16];
         uint32_t            fileSize;
@@ -135,6 +139,7 @@ class SDUpload
 
         uint32_t            lastFrameTick;
         uint32_t            rebootTick;
+        uint32_t            infoReplyTick;
 
         uint8_t             configFlags;    // UPLOAD_INFO_*, config.txt as read at boot
         uint32_t            configSize;

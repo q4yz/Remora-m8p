@@ -53,6 +53,7 @@ RemoraCAN::RemoraCAN(CAN_TypeDef* instance, GPIO_TypeDef* port, uint16_t rxPin, 
 // prescaler and segments for the bit rate from PCLK1, exact; false: not possible
 bool RemoraCAN::bitTiming(uint32_t* btr)
 {
+    if (this->bitrate == 0) return false;
     uint32_t pclk = HAL_RCC_GetPCLK1Freq();
     for (uint32_t tq = 25; tq >= 8; tq--)
     {

@@ -13,7 +13,7 @@ void createEncoder()
     const char* pinB = module["ChB Pin"];
     const char* pinI = module["Index Pin"];
     int dataBit = module["Data Bit"];
-    const char* modifier = module["Modifier"];
+    const char* modifier = module["Modifier"] | "";
 
     printf("Creating Quadrature Encoder at pins %s and %s\n", pinA, pinB);
 

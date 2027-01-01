@@ -28,6 +28,10 @@ jobs:
         run: sh Firmware/Tests/probe/run.sh
       - name: Step scheduler
         run: sh Firmware/Tests/stepsched/run.sh
+      - name: IO board component (SLIP/CRC8 node protocol)
+        run: sh LinuxCNC/Components/IoBoard/test/run.sh
+      - name: AMS feed component (feed-forward / buffer trim)
+        run: sh LinuxCNC/Components/AmsFeed/test/run.sh
       - name: Extruder component (flow / pressure advance)
         run: sh LinuxCNC/Components/Extruder/test/run.sh
       - name: Joint shape component (input shaper off with the machine)
@@ -38,6 +42,23 @@ jobs:
         run: sh LinuxCNC/Components/BedMesh/test/run.sh
       - name: Remora SPI component (CRC-8, control loop, pgain)
         run: sh LinuxCNC/Components/Remora-spi/test/run.sh
+      - name: UART link and AVR step generator
+        run: sh Firmware/Tests/avr/run.sh
+
+  # the 8-bit boards: their own firmware (Firmware/FirmwareSource/Remora-AVR), avr-gcc, no mbed
+  avr:
+    name: CREALITY_V1_1 (ATmega1284P)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: avr-gcc
+        run: sudo apt-get update -q && sudo apt-get install -y -q gcc-avr avr-libc binutils-avr
+      - name: Build
+        run: make -C Firmware/FirmwareSource/Remora-AVR
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-CREALITY_V1_1
+          path: Firmware/FirmwareSource/Remora-AVR/BUILD/firmware.hex
 
   firmware:
     name: ${{ matrix.target }}
@@ -46,9 +67,12 @@ jobs:
       fail-fast: false
       matrix:
         # names of the TARGETS table in Firmware/build.sh
-        target: [MANTA8, MANTA8_DEBUG, EBB42, EBB_SB2209, EBB_SERIAL_TEST, OCTOPUS_446, OCTOPUS_446_DEBUG, OCTOPUS_429, MANTA8_V2, MANTA8_V2_DEBUG]
+        target: [MANTA8, MANTA8_DEBUG, EBB42, EBB_SB2209, EBB_SERIAL_TEST, OCTOPUS_446, OCTOPUS_446_DEBUG, OCTOPUS_429, MANTA8_V2, MANTA8_V2_DEBUG, MANTA8_V2_SPI_HEADER, MANTA8_V2_SPI_HEADER_DEBUG, CREALITY_V431, MANTA8_V2_AMS]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # build.sh: the last commit that changed the firmware
+          filter: blob:none
 
       # mbed-os is a gitlink without .gitmodules: fetch exactly the pinned upstream commit
       - name: mbed-os commit
@@ -107,7 +131,7 @@ jobs:
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [tests, firmware]
+    needs: [tests, firmware, avr]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -118,5 +142,7 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: out/*.bin
+          files: |
+            out/*.bin
+            out/*.hex
           generate_release_notes: true

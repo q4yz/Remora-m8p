@@ -1,6 +1,6 @@
-// The hub / standalone Remora program. CAN expansion nodes (REMORA_CAN_NODE, e.g. the EBB42)
-// have their own main() in their target folder.
-#ifndef REMORA_CAN_NODE
+// The hub / standalone Remora program. Expansion nodes (REMORA_CAN_NODE, REMORA_SERIAL_NODE)
+// have their own main() in node/nodeMain.cpp.
+#if !defined(REMORA_CAN_NODE) && !defined(REMORA_SERIAL_NODE)
 
 
 /*
@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <cerrno>
 #include <string> 
 #include "FATFileSystem.h"
+#include "crumb.h"
 
 #include "configuration.h"                  // with the board's board.h and its family's family.h
 
@@ -83,6 +84,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "CanHub.h"
 #endif
 #include "switch.h"
+#include "modules/analogIn/analogIn.h"
 #include "temperature.h"
 #include "tmc.h"
 #include "qei.h"
@@ -112,6 +114,10 @@ bool configError = false;
 bool threadsRunning = false;
 bool configFound = false;           // config.txt as read at boot, reported to remora-upload --sync
 bool sdCardError = false;           // the SD card could not be mounted at boot (not FAT, GPT, exFAT ...)
+static bool softwareReset = false;  // this boot followed NVIC_SystemReset() (SD upload): the card was not power-cycled
+
+#define SD_MOUNT_ATTEMPTS   7               // mount/read tries at boot (backoff 0.25, 0.5, 1, 2, 4, 8 s)
+#define SD_MOUNT_RETRY_US   250000          // initial pause before attempt 2, doubles each retry
 uint32_t configSize = 0;
 uint32_t configCrc = 0;
 
@@ -188,64 +194,136 @@ SDUpload sdUpload(comms, &fileSystem, &blockDevice, ptrTxData, stopThreads);
         ROUTINES
 ************************************************************************/
 
+// Release the card after a failed mount, so the next try starts it from scratch. A failed mount
+// leaves the volume registered (a second mount() is -EINVAL, a fopen() starts the card again and,
+// on the SDIO boards, can hang for good before the watchdog runs); unmount() frees it. On SDIO the
+// block device's deinit() does nothing after a failed init, SD_DeInit() puts the HAL handle back
+// to RESET: the next HAL_SD_Init() runs the full power-up and CMD0 sequence again.
+static void sdReleaseAfterFail()
+{
+    fileSystem.unmount();
+    blockDevice.deinit();
+#ifdef BOARD_SD_SDIO
+    SD_DeInit();
+#endif
+}
+
+
 void readJsonConfig()
 {
     printf("1. Reading json configuration file\n");
 
-    // Try to mount the filesystem
-    printf("Mounting the filesystem... ");
-    fflush(stdout);
- 
-    int err = fileSystem.mount(&blockDevice);
-    printf("%s\n", (err ? "Fail :(" : "OK"));
-    if (err) {
-        // reported to remora-upload over SPI, the board keeps running without modules
-        printf("ERROR: SD card not readable (%d): format it FAT32 with an MBR partition table\n", err);
-        sdCardError = true;
-        fflush(stdout);
-     }
-
-    // Open the config file
-    printf("Opening \"/fs/config.txt\"... ");
-    fflush(stdout);
-    jsonFile = fopen("/fs/config.txt", "r+");
-    printf("%s\n", (!jsonFile ? "Fail :(" : "OK"));
-
-    if (!jsonFile)
+    for (int attempt = 1; attempt <= SD_MOUNT_ATTEMPTS; attempt++)
     {
-        // keep going without modules so a config file can still be uploaded over SPI
-        configError = true;
-        return;
-    }
+        if (attempt > 1)
+        {
+            sdReleaseAfterFail();
+            uint32_t delayMs = (SD_MOUNT_RETRY_US / 1000u) << (attempt - 2);
+            for (uint32_t ms = 0; ms < delayMs; ms++)
+            {
+                wait_us(1000);
+            }
+        }
 
-    fseek (jsonFile, 0, SEEK_END);
-    int32_t length = ftell (jsonFile);
-    fseek (jsonFile, 0, SEEK_SET);
+        // Try to mount the filesystem. After a software reset (an SD upload restarts the board) the card
+        // was not power-cycled and the first try can fail: try again a few times
+        printf("Mounting the filesystem... ");
+        fflush(stdout);
 
-    printf("Json config file lenght = %2d\n", length);
+        int err = fileSystem.mount(&blockDevice);
+        printf("%s\n", (err ? "Fail :(" : "OK"));
+        if (err)
+        {
+            if (attempt < SD_MOUNT_ATTEMPTS)
+            {
+                printf("SD mount failed (%d), resetting card and retrying (%d/%d)...\n",
+                       err, attempt, SD_MOUNT_ATTEMPTS);
+                fflush(stdout);
+                continue;
+            }
+            // reported to remora-upload over SPI, the board keeps running without modules
+            if (softwareReset)
+                printf("ERROR: SD card not readable after a software reset (%d): power-cycle the board\n", err);
+            else
+                printf("ERROR: SD card not readable (%d): format it FAT32 with an MBR partition table\n", err);
+            sdCardError = true;
+            configError = true;
+            sdReleaseAfterFail();
+            fflush(stdout);
+            // no fopen(): it would start the card again, and on SDIO that can hang before the SPI link
+            // and the watchdog are up, the host then reads only 0xFF
+            return;
+        }
 
-    strJson.reserve(length+1);
+        // Open the config file
+        printf("Opening \"/fs/config.txt\"... ");
+        fflush(stdout);
+        jsonFile = fopen("/fs/config.txt", "r");
+        printf("%s\n", (!jsonFile ? "Fail :(" : "OK"));
 
-    configFound = true;
-    while (!feof(jsonFile)) {
-        int c = fgetc(jsonFile);
-        strJson.push_back(c);
+        if (!jsonFile)
+        {
+            // keep going without modules so a config file can still be uploaded over SPI
+            configError = true;
+            return;
+        }
+
+        fseek(jsonFile, 0, SEEK_END);
+        int32_t length = ftell(jsonFile);
+        fseek(jsonFile, 0, SEEK_SET);
+
+        printf("Json config file lenght = %ld\n", (long)length);
+
+        strJson.clear();
+        if (length > 0) strJson.reserve((size_t)length + 1);
+        configFound = false;
+        configSize = 0;
+        configCrc = 0;
+
+        int c;
+        while ((c = fgetc(jsonFile)) != EOF)
+        {
+            strJson.push_back((char)c);
 #ifdef SD_UPLOAD
-        // CRC of the file bytes (not the EOF pushed above), the host compares it with its copy
-        if (c != EOF) {
             uint8_t b = (uint8_t)c;
             configCrc = SDUpload::crc32(configCrc, &b, 1);
             configSize++;
-        }
 #endif
+        }
+
+        bool fErr = ferror(jsonFile) != 0;
+        bool readErr = fErr || length < 0 || (int32_t)strJson.size() != length;
+
+        printf("\rClosing \"/fs/config.txt\"... ");
+        fflush(stdout);
+        fclose(jsonFile);
+        jsonFile = nullptr;
+
+        if (!readErr)
+        {
+            configFound = true;
+            return;
+        }
+
+        printf("\nSD card read failed (got %u of %ld bytes, ferror=%d)",
+               (unsigned)strJson.size(), (long)length, fErr ? 1 : 0);
+        if (attempt < SD_MOUNT_ATTEMPTS)
+        {
+            printf(", resetting card and retrying (%d/%d)...\n", attempt, SD_MOUNT_ATTEMPTS);
+            fflush(stdout);
+            continue;
+        }
+        printf(": giving up\n");
+        strJson.clear();
+        configFound = false;
+        configSize = 0;
+        configCrc = 0;
+        sdCardError = true;
+        configError = true;
+        sdReleaseAfterFail();
+        fflush(stdout);
+        return;
     }
-
-    // Remove comments from next line to print out the JSON config file
-    //printf("%s\n", strJson.c_str());
-
-    printf("\rClosing \"/fs/config.txt\"... ");
-    fflush(stdout);
-    fclose(jsonFile);
 }
 
 
@@ -576,8 +654,10 @@ void configThreads()
     {
         thread = *it;
         
-        const char* configor = thread["Thread"];
-        uint32_t    freq = thread["Frequency"];
+        const char* configor = thread["Thread"] | "";
+        uint32_t    freq = thread["Frequency"] | 0u;
+
+        if (freq == 0) continue;
 
         if (!strcmp(configor,"Base"))
         {
@@ -630,8 +710,8 @@ void loadModules()
     {
         module = *it;
         
-        const char* thread = module["Thread"];
-        const char* type = module["Type"];
+        const char* thread = module["Thread"] | "";
+        const char* type = module["Type"] | "";
 
         if (!strcmp(thread,"Base"))
         {
@@ -681,6 +761,10 @@ void loadModules()
             else if (!strcmp(type,"Temperature"))
             { 
                 createTemperature();
+            }
+            else if (!strcmp(type,"Analog In"))
+            {
+                createAnalogIn();
             }
             else if (!strcmp(type,"MCU Temperature"))
             {
@@ -811,8 +895,15 @@ int main()
     enum State currentState;
     enum State prevState;
 
+    crumb("main");
+
 #if REMORA_DEBUG && defined(BOARD_RAW_CONSOLE)
     rawConsolePuts("[raw] main\n");
+#endif
+
+#ifdef RCC_FLAG_SFTRST
+    // before debugBootInfo(), which clears the reset flags in debug builds
+    softwareReset = __HAL_RCC_GET_FLAG(RCC_FLAG_SFTRST);
 #endif
 
     comms->setStatus(false);
@@ -820,6 +911,7 @@ int main()
     currentState = ST_SETUP;
     prevState = ST_RESET;
 
+    crumb("main: first printf next");
     printf("\nRemora PRU - Programmable Realtime Unit \n");
     printf("\n Mbed-OS6 \n");
     printf("\n Remora-spi Driver \n");
@@ -1066,4 +1158,4 @@ int main()
     }
 }
 
-#endif // REMORA_CAN_NODE
+#endif // !REMORA_CAN_NODE && !REMORA_SERIAL_NODE

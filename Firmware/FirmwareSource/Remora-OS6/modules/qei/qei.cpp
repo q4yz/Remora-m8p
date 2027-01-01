@@ -11,7 +11,7 @@ void createQEI()
 
     int pv = module["PV[i]"];
     int dataBit = module["Data Bit"];
-    const char* index = module["Enable Index"];
+    const char* index = module["Enable Index"] | "False";
 
     printf("Creating QEI, hardware quadrature encoder interface\n");
 

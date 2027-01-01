@@ -1,0 +1,122 @@
+component ams_feed "AMS feed-assist in realtime: extruder high-water feed-forward, buffer trim, ratio adaptation, and jam pause";
+
+description """
+Drives an IO-board slot motor's position target during printing.
+Feed-forward tracks the high-water mark of the extruder position (\\fBe-pos\\fR),
+so retractions and pressure-advance wiggles net to zero. An optional buffer
+sensor (\\fB[analog_input]\\fR or \\fB[input_pin]\\fR) trims the target and slowly
+adapts \\fBfeed-ratio\\fR from the mean error. Sustaining full tension for
+\\fBbuffer-limit\\fR mm while a program runs raises \\fBbuffer-fault\\fR (wired to
+\\fBhalui.program.pause\\fR).
+""";
+
+pin in bit enable "Feed assist enabled";
+pin in bit reset "Rising edge resets high-water mark and buffer fault";
+pin in bit program_running "halui.program.is-running (buffer fault only pauses while running)";
+pin in float e_pos "Extruder position (mm)";
+
+pin in float buffer = 0.5 "Buffer sensor reading (0..1 analog or 0/1 digital)";
+pin in bit has_buffer = 0 "1 when a buffer sensor is connected; 0 for pure feed-forward";
+pin in float buffer_neutral = 0.5 "Neutral buffer reading";
+pin in float buffer_tension = 0.9 "Full-tension buffer reading (may be above or below neutral)";
+pin in float buffer_limit = 50.0 "mm of E advance at full tension before buffer-fault (0 disables)";
+pin in float trim_gain = 5.0 "mm of target trim at full buffer deflection (err = 1.0)";
+pin in float adapt_rate = 0.002 "Slow feed-ratio adaptation per mm of E advance at err = 1.0";
+pin in float init_ratio = 1.0 "Initial feed ratio (clamped 0.5 .. 1.5)";
+
+pin out float target_pos "Commanded motor target position (mm, relative to enable)";
+pin out bit active "TRUE while feed assist is actively tracking";
+pin out float feed_ratio = 1.0 "Current adapted feed ratio";
+pin out float buffer_error "Normalized tension error (+1.0 at full tension, 0 at neutral)";
+pin out bit buffer_fault "TRUE when buffer stays at full tension for buffer-limit mm while running";
+pin out float tension_mm "Accumulated E advance at full tension (mm)";
+
+variable int initialized = 0;
+variable int prev_enable = 0;
+variable int prev_reset = 0;
+variable double hwm = 0.0;
+variable double target_accum = 0.0;
+
+license "GPL";
+author "Kutter";
+
+function _ fp "Update feed-forward target, buffer trim, ratio adaptation, and fault detection";
+;;
+
+#include <math.h>
+
+static double clampd(double v, double lo, double hi)
+{
+    if (!(v >= lo)) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+FUNCTION(_) {
+    double dhwm = 0.0;
+    double err = 0.0;
+    int en = enable ? 1 : 0;
+    int rst = reset ? 1 : 0;
+
+    if (!initialized) {
+        feed_ratio = clampd(init_ratio, 0.5, 1.5);
+        initialized = 1;
+    }
+
+    if ((rst && !prev_reset) || (en && !prev_enable)) {
+        hwm = e_pos;
+        target_accum = 0.0;
+        tension_mm = 0.0;
+        buffer_fault = 0;
+    }
+    prev_enable = en;
+    prev_reset = rst;
+
+    if (!en) {
+        active = 0;
+        target_pos = 0.0;
+        buffer_error = 0.0;
+        tension_mm = 0.0;
+        buffer_fault = 0;
+        return;
+    }
+
+    active = 1;
+
+    if (e_pos > hwm) {
+        dhwm = e_pos - hwm;
+        hwm = e_pos;
+    }
+
+    if (has_buffer) {
+        double span = buffer_tension - buffer_neutral;
+        if (fabs(span) > 1e-6) {
+            err = clampd((buffer - buffer_neutral) / span, -1.5, 1.5);
+        }
+    }
+    buffer_error = err;
+
+    if (dhwm > 0.0) {
+        target_accum += dhwm * feed_ratio;
+        if (has_buffer && adapt_rate > 0.0) {
+            feed_ratio = clampd(feed_ratio + adapt_rate * err * dhwm, 0.5, 1.5);
+        }
+        if (has_buffer && program_running && buffer_limit > 0.0) {
+            if (err >= 1.0) {
+                tension_mm += dhwm;
+                if (tension_mm >= buffer_limit) {
+                    buffer_fault = 1;
+                }
+            } else if (err < 0.8) {
+                tension_mm = 0.0;
+            }
+        }
+    }
+
+    if (!program_running) {
+        tension_mm = 0.0;
+        buffer_fault = 0;
+    }
+
+    target_pos = target_accum + (has_buffer ? trim_gain * err : 0.0);
+}

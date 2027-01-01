@@ -11,10 +11,16 @@ void createStepgen()
     const char* comment = module["Comment"];
     printf("%s\n",comment);
 
-    int joint = module["Joint Number"];
-    const char* enable = module["Enable Pin"];
-    const char* step = module["Step Pin"];
-    const char* dir = module["Direction Pin"];
+    int joint = module["Joint Number"] | -1;
+    const char* enable = module["Enable Pin"] | "";
+    const char* step = module["Step Pin"] | "";
+    const char* dir = module["Direction Pin"] | "";
+
+    if (joint < 0 || joint >= JOINTS)
+    {
+        printf("Error - Stepgen Joint Number %d out of range\n", joint);
+        return;
+    }
 
     // "Step Generator": "Interrupt": the event driven step generation, else (or if it cannot start) the base thread
     if (stepgenInterrupt && createStepgenInterrupt(joint, step, dir, enable)) return;

@@ -47,10 +47,19 @@ static uint32_t convert(uint32_t channel)
     adc->SQR3 = channel;
     adc->SR = 0;
     adc->CR2 |= ADC_CR2_SWSTART;
+    // STRT is set by hardware and cleared only by software (reading DR clears EOC, not STRT):
+    // clear both when done, as HAL_ADC_PollForConversion does, or the next call sees
+    // "STRT && !EOC" above, takes it for a conversion in progress and returns 0
     for (int i = 0; i < 20000; i++)
     {
-        if (adc->SR & ADC_SR_EOC) return adc->DR & 0xFFF;
+        if (adc->SR & ADC_SR_EOC)
+        {
+            uint32_t value = adc->DR & 0xFFF;
+            adc->SR = 0;
+            return value;
+        }
     }
+    adc->SR = 0;
     return 0;
 }
 

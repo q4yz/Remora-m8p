@@ -8,6 +8,7 @@ using namespace std;
 HardwarePWM::HardwarePWM(volatile float &ptrPwmPulseWidth, int pwmPeriod, std::string pin) :
     ptrPwmPulseWidth(&ptrPwmPulseWidth),
     pwmPeriod(pwmPeriod),
+    pwmPulseWidth(0.0f),
 	pin(pin)
 {
     printf("Creating Hardware PWM at pin %s\n", this->pin.c_str());
@@ -18,21 +19,22 @@ HardwarePWM::HardwarePWM(volatile float &ptrPwmPulseWidth, int pwmPeriod, std::s
     minTemp = 0.0f;
     maxTemp = 0.0f;
 
-    if (pwmPeriod == 0)
+    if (this->pwmPeriod <= 0)
     {
         this->pwmPeriod = PWMPERIOD;
     }
 
     Pin* dummyPin = new Pin(pin, 1);
     this->pwmPin = dummyPin->hardware_pwm();
+    delete dummyPin;
 
     if (this->pwmPin == NULL) {
-        printf("  Error: Hardware PWM cannot this pin (Refer to Hardware Documents for Pin Information)\n");
-        delete dummyPin;
+        printf("  Error: Hardware PWM cannot use this pin (Refer to Hardware Documents for Pin Information)\n");
         return;
     }
 
     this->pwmPin->period_us(this->pwmPeriod);
+    this->pwmPin->pulsewidth_us(0);
 }
 
 
@@ -40,6 +42,7 @@ HardwarePWM::HardwarePWM(volatile float &ptrPwmPeriod, volatile float &ptrPwmPul
     ptrPwmPeriod(&ptrPwmPeriod),
     ptrPwmPulseWidth(&ptrPwmPulseWidth),
     pwmPeriod(pwmPeriod),
+    pwmPulseWidth(0.0f),
 	pin(pin)
 {
     printf("Creating variable frequency Hardware PWM at pin %s\n", this->pin.c_str());
@@ -50,32 +53,37 @@ HardwarePWM::HardwarePWM(volatile float &ptrPwmPeriod, volatile float &ptrPwmPul
     minTemp = 0.0f;
     maxTemp = 0.0f;
 
-    if (pwmPeriod == 0)
+    if (this->pwmPeriod <= 0)
     {
         this->pwmPeriod = PWMPERIOD;
     }
 
     Pin* dummyPin = new Pin(pin, 1);
     this->pwmPin = dummyPin->hardware_pwm();
+    delete dummyPin;
 
     if (this->pwmPin == NULL) {
-        printf("  Error: Hardware PWM cannot this pin (Refer to Hardware Documents for Pin Information)\n");
-        delete dummyPin;
+        printf("  Error: Hardware PWM cannot use this pin (Refer to Hardware Documents for Pin Information)\n");
         return;
     }
 
     this->pwmPin->period_us(this->pwmPeriod);
+    this->pwmPin->pulsewidth_us(0);
 }
 
 
 void HardwarePWM::update()
 {
+    if (this->pwmPin == NULL) return;
+
     if (variablePeriod)
     {
-        if (*(this->ptrPwmPeriod) != 0 && (*(this->ptrPwmPeriod) != this->pwmPeriod))
+        float p = *(this->ptrPwmPeriod);
+        int newPeriod = (p >= 1.0f) ? (int)p : 0;
+        if (newPeriod > 0 && newPeriod != this->pwmPeriod)
         {
             // PWM period has changed
-            this->pwmPeriod = *(this->ptrPwmPeriod);
+            this->pwmPeriod = newPeriod;
             this->pwmPin->period_us(this->pwmPeriod);
             this->pwmPulseWidth_us = (this->pwmPeriod * this->pwmPulseWidth) / 100.0;
             this->pwmPin->pulsewidth_us(this->pwmPulseWidth_us);
@@ -96,6 +104,10 @@ void HardwarePWM::update()
             pulseWidth = 0.0f;
         }
     }
+
+    // clamp to [0, 100]% (negated check also turns NaN into 0)
+    if (!(pulseWidth >= 0.0f)) pulseWidth = 0.0f;
+    if (pulseWidth > 100.0f) pulseWidth = 100.0f;
 
     if (pulseWidth != this->pwmPulseWidth)
     {

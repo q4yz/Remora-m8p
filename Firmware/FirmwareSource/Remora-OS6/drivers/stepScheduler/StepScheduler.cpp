@@ -53,10 +53,18 @@ void StepScheduler::command(uint8_t j, int32_t frequency, bool enabled)
         if (interval < this->minInterval) interval = this->minInterval;
     }
 
-    // the interrupt takes all three when pSeq changes, pSeq last
+    // the interrupt takes all three when pSeq changes; mask IRQs briefly so STEP_TIMER_IRQ
+    // cannot preempt mid-update and pair the new interval with the old direction
+#if defined(__ARM_ARCH)
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
+#endif
     J.pInterval = interval;
     if (frequency != 0) J.pForward = frequency > 0;     // 0 keeps the direction (no dir pin edge)
     J.pSeq = (uint8_t)(J.pSeq + 1);
+#if defined(__ARM_ARCH)
+    __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
+#endif
 }
 
 

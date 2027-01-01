@@ -46,6 +46,7 @@ RemoraCAN::RemoraCAN(FDCAN_GlobalTypeDef* instance, GPIO_TypeDef* port, uint16_t
     gpio.Alternate = alternate;
     HAL_GPIO_Init(port, &gpio);
 
+    memset(&this->hfdcan, 0, sizeof(this->hfdcan));
     this->hfdcan.Instance = instance;
     this->hfdcan.Init.ClockDivider = FDCAN_CLOCK_DIV1;
     this->hfdcan.Init.FrameFormat = FDCAN_FRAME_CLASSIC;
@@ -53,7 +54,7 @@ RemoraCAN::RemoraCAN(FDCAN_GlobalTypeDef* instance, GPIO_TypeDef* port, uint16_t
     this->hfdcan.Init.AutoRetransmission = ENABLE;
     this->hfdcan.Init.TransmitPause = DISABLE;
     this->hfdcan.Init.ProtocolException = DISABLE;
-    this->hfdcan.Init.NominalPrescaler = CAN_KERNEL_CLOCK / (CAN_TQ_PER_BIT * bitrate);
+    this->hfdcan.Init.NominalPrescaler = (bitrate > 0) ? (CAN_KERNEL_CLOCK / (CAN_TQ_PER_BIT * bitrate)) : 0;
     this->hfdcan.Init.NominalSyncJumpWidth = 2;
     this->hfdcan.Init.NominalTimeSeg1 = 13;
     this->hfdcan.Init.NominalTimeSeg2 = 2;
@@ -69,7 +70,8 @@ RemoraCAN::RemoraCAN(FDCAN_GlobalTypeDef* instance, GPIO_TypeDef* port, uint16_t
 
 bool RemoraCAN::start()
 {
-    if (CAN_KERNEL_CLOCK % (CAN_TQ_PER_BIT * this->bitrate) != 0)
+    if (this->bitrate == 0 || this->hfdcan.Init.NominalPrescaler == 0 ||
+        CAN_KERNEL_CLOCK % (CAN_TQ_PER_BIT * this->bitrate) != 0)
     {
         printf("CAN: bit rate %lu not possible, use 1000000, 500000, 250000 or 125000\n", (unsigned long)this->bitrate);
         return false;

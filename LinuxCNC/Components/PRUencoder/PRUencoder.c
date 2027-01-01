@@ -55,6 +55,9 @@ typedef struct {
 	hal_float_t		old_pos;
 	hal_float_t 	*pos_scale;			// scaling factor for pos
 	hal_float_t		*vel;
+	hal_float_t		old_raw_count;
+	hal_bit_t		old_phaseZ;
+	int				init_done;
 	double 			old_scale;			
 	double 			scale;
 } hal_encoder_t;
@@ -178,21 +181,25 @@ static void capture(void *arg, long period)
 	encoder = arg;
 	
     for (n = 0; n < howmany; n++) {
-	
-		/* done interacting with update() */
-		/* check for change in scale value */
-		if ( *(encoder->pos_scale) != encoder->old_scale ) {
-			/* save new scale to detect future changes */
-			encoder->old_scale = *(encoder->pos_scale);
-			/* scale value has changed, test and update it */
-			if ((*(encoder->pos_scale) < 1e-20) && (*(encoder->pos_scale) > -1e-20)) {
-			/* value too small, divide by zero is a bad thing */
-			*(encoder->pos_scale) = 1.0;
+		hal_float_t raw = *(encoder->raw_count);
+		hal_bit_t z = *(encoder->phaseZ);
+
+		/* check for change in scale value (or first cycle) */
+		if (!encoder->init_done || *(encoder->pos_scale) != encoder->old_scale) {
+			double ps = *(encoder->pos_scale);
+			encoder->old_scale = ps;
+			if ((ps < 1e-20) && (ps > -1e-20)) {
+				/* value too small or unset: avoid divide by zero without writing HAL_IN pin */
+				ps = 1.0;
 			}
-			/* we actually want the reciprocal */
-			encoder->scale = 1.0 / *(encoder->pos_scale);
+			encoder->scale = 1.0 / ps;
 		}
-	
+		if (!encoder->init_done) {
+			encoder->old_raw_count = raw;
+			encoder->old_phaseZ = z;
+			encoder->init_done = 1;
+		}
+
 		// check reset input
 		if (*(encoder->reset)) {
 			// reset is active, reset the counter
@@ -200,26 +207,28 @@ static void capture(void *arg, long period)
 			// running count of edges seen since startup.  The
 			// public "count" is the difference between raw_count
 			// and index_count, so it will become zero.
-			encoder->index_count = *(encoder->raw_count);
+			encoder->index_count = raw;
 		}
 		
-		// check for index enabled and rising edges
-		if (*(encoder->phaseZ) && *(encoder->index_ena)) {
-			encoder->index_count = *(encoder->raw_count);
+		// check for index enabled and rising edge on phase-Z
+		if (z && !encoder->old_phaseZ && *(encoder->index_ena)) {
+			encoder->index_count = raw;
 			*(encoder->index_ena) = 0;
 		}
+		encoder->old_phaseZ = z;
 			
 		// compute net counts
-		encoder->count = *(encoder->raw_count) - encoder->index_count;
+		encoder->count = raw - encoder->index_count;
 				
 		// scale count to make floating point position
 		encoder->old_pos = *(encoder->pos);
 		*(encoder->pos) = encoder->count * encoder->scale;
 		
-		// compute velocity
-		delta_pos = *(encoder->pos) - encoder->old_pos;
+		// compute velocity from raw_count delta so index/reset never injects a spike
+		delta_pos = (raw - encoder->old_raw_count) * encoder->scale;
+		encoder->old_raw_count = raw;
 		delta_time = period * 1e-9;
-		*(encoder->vel) = delta_pos / delta_time;  // position units per second
+		*(encoder->vel) = (delta_time > 0.0f) ? (delta_pos / delta_time) : 0.0f;  // position units per second
 	
 	// move on to next encoder
 	encoder++;

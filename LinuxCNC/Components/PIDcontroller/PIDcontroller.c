@@ -209,8 +209,10 @@ static void compute(void *arg, long period)
     bool newAuto = (mode == AUTOMATIC);
     if(newAuto && !(pid->inAuto))
     {  /*we just went from manual to auto*/
-        pid->outputSum = *(pid->output);
-        pid->lastInput = *(pid->input);
+        float out = *(pid->output);
+        float in = *(pid->input);
+        pid->outputSum = (out == out) ? out : 0.0f;
+        if (in == in) pid->lastInput = in;
         if(pid->outputSum > maxOutput) pid->outputSum = maxOutput;
         else if(pid->outputSum < minOutput) pid->outputSum = minOutput;
     }
@@ -220,8 +222,9 @@ static void compute(void *arg, long period)
     {
         // no target (0, negative or NaN): off, whatever SPmin says - a clamped set point
         // above 0 would keep heating with nothing set. Restart from 0 when a target comes.
+        float in = *(pid->input);
         pid->outputSum = 0;
-        pid->lastInput = *(pid->input);
+        if (in == in) pid->lastInput = in;
         *(pid->error) = 0;
         *(pid->output) = 0;
     }
@@ -234,11 +237,12 @@ static void compute(void *arg, long period)
         else if(setpoint < minSetpoint) setpoint = minSetpoint;
 
         input = *(pid->input);
-        if (maxSetpoint > 0 && !(input <= maxSetpoint))
+        if (!(input == input) || (maxSetpoint > 0 && !(input <= maxSetpoint)))
         {
-            // Hard safety cutoff: sensor over max_temp or NaN -> heater off immediately.
+            // Hard safety cutoff: sensor NaN or over max_temp -> heater off immediately.
+            // Do not store NaN into lastInput so recovery does not poison dInput/outputSum.
             pid->outputSum = 0;
-            pid->lastInput = input;
+            if (input == input) pid->lastInput = input;
             *(pid->error) = 0;
             *(pid->output) = 0;
         }
@@ -246,7 +250,7 @@ static void compute(void *arg, long period)
         {
             error = setpoint - input;
             *pid->error = error;
-            dInput = input - pid->lastInput;
+            dInput = (pid->lastInput == pid->lastInput) ? (input - pid->lastInput) : 0.0f;
             pid->outputSum += (ki * error);
 
             /*Add Proportional on Measurement, if P_ON_M is specified*/

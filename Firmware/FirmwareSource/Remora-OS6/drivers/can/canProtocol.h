@@ -32,8 +32,8 @@
 
 #include <stdint.h>
 
-#define CAN_PROTOCOL_VERSION    9           // 2: config and digital I/O, 3: joints, 4: TMC2209, 5: analog, 6: PWM, 7: RGB,
-                                            // 8: accelerometer, 9: impact detection
+#define CAN_PROTOCOL_VERSION    10          // 2: config and digital I/O, 3: joints, 4: TMC2209, 5: analog, 6: PWM, 7: RGB,
+                                            // 8: accelerometer, 9: impact detection, 10: position-target motors
 
 #define CAN_NODE_MAX            15          // node numbers 1 ... 15
 
@@ -48,6 +48,8 @@
 #define CAN_ID_ANALOG           0x380       // + node
 #define CAN_ID_RGB              0x400       // + node
 #define CAN_ID_ACCEL            0x480       // + node
+#define CAN_ID_POS_CMD          0x500       // + node: position-target motor command
+#define CAN_ID_POS_STATUS       0x540       // + node: position-target motor status
 #define CAN_ID_CONFIG_REPLY     0x580       // + node
 #define CAN_ID_CONFIG           0x600       // + node
 #define CAN_ID_HEARTBEAT        0x700       // + node
@@ -75,6 +77,11 @@
 #define CFG_BEGIN               0x01        // byte 1 module count; outputs go to their safe state, pins released
 #define CFG_MODULE              0x02        // byte 1 index, byte 2 module type, bytes 3-7 module data
 #define CFG_END                 0x03        // byte 1 module count, bytes 2-3 checksum: node applies, state RUNNING
+#define CFG_INFO                0x04        // which firmware: answered in any state once the node has a number.
+                                            // Older nodes do not answer. The reply has 8 bytes: CFG_INFO, 0,
+                                            // CFG_OK, the git commit (first 8 digits, u32 little endian; 0:
+                                            // unknown), CFG_INFO_* flags
+#define CFG_INFO_DIRTY          0x01        // built from changed files
 // CONFIG REPLY node -> hub: byte 0 command, byte 1 index (count for BEGIN / END), byte 2 status, byte 3 detail
 
 // CONFIG REPLY status
@@ -93,7 +100,7 @@
 #define CFG_ERR_NOT_RGB         12          // LED chain on a pin without a free timer channel / DMA
 #define CFG_ERR_NOT_SPI         13          // accelerometer: SCK, MOSI, MISO are not the pins of one SPI
 
-#define CAN_MODULES_MAX         16          // modules per node
+#define CAN_MODULES_MAX         24          // modules per node
 #define CAN_CONFIG_REPLY_MS     50          // hub: resend a config frame without reply after this
 #define CAN_CONFIG_RETRIES      3           // then start over after CAN_CONFIG_RESTART_MS
 #define CAN_CONFIG_RESTART_MS   1000
@@ -107,6 +114,23 @@
 #define MODULE_RGB              0x06        // data: pin, colour order (rgbColor.h), local segment, first LED (0 ...), LEDs
 #define MODULE_ACCEL            0x07        // data: CS pin, ACCEL_* flags, SCK pin, MOSI pin, MISO pin
 #define MODULE_IMPACT           0x08        // data: CAN_PIN_NONE, threshold 0.1 g, local input bit, hold 10 ms, cutoff 10 Hz
+#define MODULE_POS_MOTOR        0x09        // data: step pin, POS_FLAG_*, local motor (0..7), dir pin, enable pin
+
+// position-target motors (slow links: serial IO boards): the board ramps to the latest target
+// position with max speed and accel, so lost or late frames cause no lasting error.
+#define CAN_NODE_POS_MOTORS     8
+#define POS_FLAG_DIR_INV        0x01        // invert direction pin
+#define POS_FLAG_EN_HIGH        0x02        // enable pin is active high (default: active low)
+#define POS_CMD_TARGET          0x00        // bytes 1..4 targetSteps (i32 LE), 5..6 maxSpeed (Hz/10), 7 accel (Hz/s / 200)
+#define POS_CMD_STOP            0x01        // byte 1: bit 0 = hard stop (0 = decel)
+#define POS_CMD_SET_STOP_IN     0x02        // byte 1: local input bit (0xFF = none), byte 2: target level (0/1)
+#define POS_CMD_ZERO            0x03        // reset step counter to 0 (when idle)
+#define POS_ST_MOVING           0x10
+#define POS_ST_ON_INPUT         0x20
+#define POS_ST_ENABLED          0x40
+#define POS_STOP_IN_NONE        0xFF
+#define CAN_POS_STATUS_MOVE_MS  20
+#define CAN_POS_STATUS_IDLE_MS  100
 
 // PWM outputs: software PWM in the node base thread, one period = period base ticks
 // (CAN_NODE_BASE_FREQ). PWM frame hub -> node: per local output i a 16-bit duty,
@@ -294,9 +318,11 @@ typedef struct
 
 #pragma pack(pop)
 
+#ifdef __cplusplus
 static_assert(sizeof(canLssReply_t) == 8, "LSS reply must fit a CAN frame");
 static_assert(sizeof(canHeartbeat_t) == 8, "heartbeat must fit a CAN frame");
 static_assert(sizeof(canConfigFrame_t) == 8, "config frame must fit a CAN frame");
+#endif
 
 
 // pins travel as one byte: port << 4 | number, port 0 = A ... 5 = F

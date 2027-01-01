@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 #include <linux/gpio.h>
@@ -52,6 +53,7 @@
 #define UPLOAD_INFO_CONFIG  0x01            // config.txt was found at boot
 #define UPLOAD_INFO_ERROR   0x02            // it did not load
 #define UPLOAD_INFO_NO_SD   0x04            // the SD card could not be mounted at boot
+#define UPLOAD_INFO_RUNNING 0x08            // board stayed running (INFO did not stop threads; no reboot needed)
 
 #define SD_FORMAT_HINT      "format the board's SD card FAT32 with an MBR partition table (32 GB or smaller, " \
                             "e.g. with the SD Association's SD Card Formatter) and put firmware.bin on it again"
@@ -62,7 +64,8 @@
 #define BEGIN_TIMEOUT_MS    15000           // covers a board that is still booting / watchdog resetting
 #define DATA_TIMEOUT_MS     10000
 #define END_TIMEOUT_MS      30000           // write, read back and rename on the board
-#define BOOT_TIMEOUT_MS     20000           // reboot (and flashing a firmware) until the board answers again
+#define BOOT_TIMEOUT_MS     120000          // reboot (and flashing a firmware / slow SD recovery) until the board answers again
+#define BOOT_NOTICE_MS      20000           // print a "still booting" progress notice after this long
 #define BOOT_SETTLE_MS      1500            // the board's START state, before LinuxCNC may connect
 
 #define DEFAULT_GPIOCHIP    "/dev/gpiochip0"
@@ -163,6 +166,46 @@ static const char* find_spi_device(void)
         }
     }
     return NULL;
+}
+
+
+// Raspberry Pi 1 - 4 (BCM2835 ... BCM2711): remora-spi drives SPI0 through its own driver and switches
+// the chip selects GPIO8 (CE0) / GPIO7 (CE1) to SPI0's own function (ALT0). spidev drives them as GPIO
+// outputs (cs-gpios in the device tree): left in ALT0 (remora-spi killed, or a version that does not
+// restore them on exit) the board is never selected and every byte reads 0xFF until the Pi reboots.
+// Put a chip select found in ALT0 back to an output, high (not selected), as the kernel set it up.
+// Nothing happens on other boards (no such device tree node) or when the pins are already GPIOs.
+#define RPI_SPI0_CS_GPIOS   "/proc/device-tree/soc/spi@7e204000/cs-gpios"
+#define RPI_FSEL_OUTPUT     1
+#define RPI_FSEL_ALT0       4
+#define RPI_GPSET0          7                   // register index (offset 0x1c)
+
+static void rpi_cs_restore(void)
+{
+    if (access(RPI_SPI0_CS_GPIOS, F_OK) != 0) return;
+
+    int fd = open("/dev/gpiomem", O_RDWR | O_SYNC);
+    if (fd < 0) return;
+    volatile uint32_t* gpio = (volatile uint32_t*)mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (gpio == MAP_FAILED) return;
+
+    const int pins[2] = { 8, 7 };
+    int fixed = 0;
+    for (int i = 0; i < 2; i++)
+    {
+        int pin = pins[i];
+        volatile uint32_t* fsel = &gpio[pin / 10];
+        int shift = (pin % 10) * 3;
+        if (((*fsel >> shift) & 7) != RPI_FSEL_ALT0) continue;
+        gpio[RPI_GPSET0] = 1u << pin;           // high before it drives: no select glitch
+        *fsel = (*fsel & ~(7u << shift)) | ((uint32_t)RPI_FSEL_OUTPUT << shift);
+        fixed++;
+    }
+    munmap((void*)gpio, 4096);
+
+    if (fixed) printf("SPI chip select GPIO8 / GPIO7 were still in their SPI function (left by remora-spi), "
+                      "set back to GPIO outputs\n");
 }
 
 
@@ -582,9 +625,16 @@ static int wait_for_board(void)
 
     usleep(500 * 1000);                     // the board is still in upload mode until it resets
 
-    uint64_t deadline = now_ms() + BOOT_TIMEOUT_MS;
+    uint64_t start = now_ms();
+    uint64_t deadline = start + BOOT_TIMEOUT_MS;
+    int noticed = 0;
     while (now_ms() < deadline)
     {
+        if (!noticed && (now_ms() - start) >= BOOT_NOTICE_MS)
+        {
+            fprintf(stderr, "the board is still booting (SD card), waiting up to %d s\n", BOOT_TIMEOUT_MS / 1000);
+            noticed = 1;
+        }
         if (spi_transfer(&poll, &rx) < 0) return -1;
         if (rx.header == PRU_DATA)
         {
@@ -601,8 +651,8 @@ static int wait_for_board(void)
 
 /* --sync: make the board run FILE as its config.txt. Compares the CRC of the
  * config the board loaded at boot with FILE and uploads only when they
- * differ. Either way the board reboots (answering INFO stops its threads),
- * so it starts fresh just before LinuxCNC connects. */
+ * differ. Firmware that sets UPLOAD_INFO_RUNNING keeps its threads running
+ * while answering INFO, so no reboot is needed when the config already matches. */
 static int sync_config(const char* file_path)
 {
     long size;
@@ -620,16 +670,23 @@ static int sync_config(const char* file_path)
     {
         // an upload would fail to mount the card the same way
         fprintf(stderr, "the board could not read its SD card at boot: " SD_FORMAT_HINT "\n");
-        reboot_board();
-        wait_for_board();
+        if (!(flags & UPLOAD_INFO_RUNNING))
+        {
+            reboot_board();
+            wait_for_board();
+        }
         goto out;
     }
 
     if ((flags & UPLOAD_INFO_CONFIG) && board_size == (uint32_t)size && board_crc == local_crc)
     {
         printf("config.txt on the board matches %s (%ld bytes, CRC %08x)\n", file_path, size, local_crc);
-        reboot_board();
-        if (wait_for_board() < 0) goto out;
+        fflush(stdout);
+        if (!(flags & UPLOAD_INFO_RUNNING))
+        {
+            reboot_board();
+            if (wait_for_board() < 0) goto out;
+        }
 
         if (flags & UPLOAD_INFO_ERROR)
         {
@@ -644,17 +701,22 @@ static int sync_config(const char* file_path)
         printf("config.txt on the board differs (%u bytes, CRC %08x), updating\n", board_size, board_crc);
     else
         printf("no config.txt on the board, uploading\n");
+    fflush(stdout);
 
     if (upload(data, size, file_path, "config.txt") < 0) goto out;
 
     printf("Board rebooting with the new configuration\n");
+    fflush(stdout);
     reboot_board();
     if (wait_for_board() < 0) goto out;
 
     // what the board loaded now
     if (board_info(&board_size, &board_crc, &flags) < 0) goto out;
-    reboot_board();
-    if (wait_for_board() < 0) goto out;
+    if (!(flags & UPLOAD_INFO_RUNNING))
+    {
+        reboot_board();
+        if (wait_for_board() < 0) goto out;
+    }
 
     if (!(flags & UPLOAD_INFO_CONFIG) || board_size != (uint32_t)size || board_crc != local_crc)
     {
@@ -781,6 +843,7 @@ int main(int argc, char** argv)
         fprintf(stderr, "no /dev/spidev device found, enable spidev or use -d\n");
         return 1;
     }
+    if (!cs_pin) rpi_cs_restore();              // a GPIO chip select of its own (CB1) is not SPI0's
     if (spi_open(device) < 0) return 1;
     if (cs_pin && cs_open(cs_chip, cs_pin) < 0) return 1;
 
@@ -806,7 +869,7 @@ int main(int argc, char** argv)
         else if (!(flags & UPLOAD_INFO_CONFIG)) printf("no config.txt on the board\n");
         else printf("config.txt: %u bytes, CRC %08x%s\n", size, crc,
                     (flags & UPLOAD_INFO_ERROR) ? ", did NOT load (JSON or module error)" : ", loaded");
-        if (reboot)
+        if (reboot && !(flags & UPLOAD_INFO_RUNNING))
         {
             reboot_board();
             if (wait_for_board() < 0) result = 1;

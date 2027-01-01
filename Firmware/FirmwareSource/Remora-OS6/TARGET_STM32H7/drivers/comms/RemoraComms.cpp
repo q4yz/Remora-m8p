@@ -2,6 +2,7 @@
 #include "RemoraComms.h"
 
 #include "stm32h7xx_hal.h"
+#include "crumb.h"
 
 /***********************************************************************
     SPI slave link to the host for STM32H7 boards, the hardware side of
@@ -11,6 +12,9 @@
     - SPI4 with hardware NSS on PE11 (SCK PE12, MISO PE13, MOSI PE14, AF5):
       BTT Manta M8P V2.0, the EXP2 header pins 4, 2, 1 and 6 (the same
       header pins as SPI2 on the M8P V1);
+    - SPI3 with hardware NSS on PA15 (SCK PC10, MISO PC11, MOSI PC12, AF6):
+      the M8P V2.0's own "SPI" header next to the core board socket
+      (build MANTA8_V2_SPI_HEADER);
     - SPI1 with hardware NSS on PA4 (SCK PA5, MISO PA6, MOSI PA7, AF5): SKR 3.
 
     Both DMA streams (DMA1 stream 0 RX, stream 1 TX, connected through the
@@ -39,6 +43,7 @@ RemoraComms::RemoraComms(volatile rxData_t* ptrRxData, volatile txData_t* ptrTxD
     interruptPin(interruptPin),
     slaveSelect(interruptPin)
 {
+    crumb("RemoraComms constructor");
     this->spiHandle.Instance = this->spiType;
 
     IRQn_Type nssIrq = EXTI15_10_IRQn;
@@ -46,6 +51,13 @@ RemoraComms::RemoraComms(volatile rxData_t* ptrRxData, volatile txData_t* ptrTxD
     {
         this->nssPort = GPIOE;
         this->nssMask = GPIO_PIN_11;
+        nssIrq = EXTI15_10_IRQn;
+        this->supported = true;
+    }
+    else if (this->spiType == SPI3 && this->interruptPin == PA_15)
+    {
+        this->nssPort = GPIOA;
+        this->nssMask = GPIO_PIN_15;
         nssIrq = EXTI15_10_IRQn;
         this->supported = true;
     }
@@ -58,7 +70,7 @@ RemoraComms::RemoraComms(volatile rxData_t* ptrRxData, volatile txData_t* ptrTxD
     }
     else
     {
-        printf("Error - STM32H7 Remora comms supports SPI4 with NSS on PE_11 or SPI1 with NSS on PA_4\n");
+        printf("Error - STM32H7 Remora comms supports SPI4 with NSS on PE_11, SPI3 with NSS on PA_15 or SPI1 with NSS on PA_4\n");
         return;
     }
 
@@ -66,6 +78,7 @@ RemoraComms::RemoraComms(volatile rxData_t* ptrRxData, volatile txData_t* ptrTxD
     // rxData there, and a thread must not run in the middle of rearm()
     slaveSelect.rise(callback(this, &RemoraComms::NSSinterrupt));
     HAL_NVIC_SetPriority(nssIrq, 0, 0);
+    crumb("RemoraComms constructor done");
 }
 
 
@@ -103,6 +116,21 @@ void RemoraComms::init()
         GPIO_InitStruct.Alternate = GPIO_AF5_SPI4;
         HAL_GPIO_Init(GPIOE, &GPIO_InitStruct);
         __HAL_RCC_SPI4_CLK_ENABLE();
+    }
+    else if (this->spiType == SPI3)
+    {
+        if (verbose) printf("Initialising SPI3 slave\n");
+        __HAL_RCC_GPIOA_CLK_ENABLE();
+        __HAL_RCC_GPIOC_CLK_ENABLE();
+        // PA15 SPI3_NSS (JTDI after reset, unused: SWD stays on PA13 / PA14)
+        GPIO_InitStruct.Pin = GPIO_PIN_15;
+        GPIO_InitStruct.Alternate = GPIO_AF6_SPI3;
+        HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+        // PC10 SPI3_SCK, PC11 SPI3_MISO, PC12 SPI3_MOSI
+        GPIO_InitStruct.Pin = GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_12;
+        HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+        // kernel clock: SPI123 runs on PLL1Q (100 MHz, system_clock.c), its reset default
+        __HAL_RCC_SPI3_CLK_ENABLE();
     }
     else
     {
@@ -146,7 +174,8 @@ void RemoraComms::init()
     __HAL_RCC_DMA1_CLK_ENABLE();
 
     this->hdma_spi_tx.Instance                 = TX_STREAM;
-    this->hdma_spi_tx.Init.Request             = this->spiType == SPI4 ? DMA_REQUEST_SPI4_TX : DMA_REQUEST_SPI1_TX;
+    this->hdma_spi_tx.Init.Request             = this->spiType == SPI4 ? DMA_REQUEST_SPI4_TX
+                                               : this->spiType == SPI3 ? DMA_REQUEST_SPI3_TX : DMA_REQUEST_SPI1_TX;
     this->hdma_spi_tx.Init.Direction           = DMA_MEMORY_TO_PERIPH;
     this->hdma_spi_tx.Init.PeriphInc           = DMA_PINC_DISABLE;
     this->hdma_spi_tx.Init.MemInc              = DMA_MINC_ENABLE;
@@ -160,7 +189,8 @@ void RemoraComms::init()
     __HAL_LINKDMA(&this->spiHandle, hdmatx, this->hdma_spi_tx);
 
     this->hdma_spi_rx.Instance                 = RX_STREAM;
-    this->hdma_spi_rx.Init.Request             = this->spiType == SPI4 ? DMA_REQUEST_SPI4_RX : DMA_REQUEST_SPI1_RX;
+    this->hdma_spi_rx.Init.Request             = this->spiType == SPI4 ? DMA_REQUEST_SPI4_RX
+                                               : this->spiType == SPI3 ? DMA_REQUEST_SPI3_RX : DMA_REQUEST_SPI1_RX;
     this->hdma_spi_rx.Init.Direction           = DMA_PERIPH_TO_MEMORY;
     this->hdma_spi_rx.Init.PeriphInc           = DMA_PINC_DISABLE;
     this->hdma_spi_rx.Init.MemInc              = DMA_MINC_ENABLE;
@@ -179,7 +209,8 @@ void RemoraComms::init()
 
 void RemoraComms::startTransfer()
 {
-    HAL_SPI_TransmitReceive_DMA(&this->spiHandle, (uint8_t *)this->ptrTxData->txBuffer, (uint8_t *)this->spiRxBuffer.rxBuffer, SPI_BUFF_SIZE);
+    RemoraLink::prepareTxFrame(this->ptrTxData, &this->spiTxBuffer);
+    HAL_SPI_TransmitReceive_DMA(&this->spiHandle, (uint8_t *)this->spiTxBuffer.txBuffer, (uint8_t *)this->spiRxBuffer.rxBuffer, SPI_BUFF_SIZE);
 
     // HAL enables the DMA and SPI interrupts for its callbacks, they are not used and stay off
     HAL_NVIC_DisableIRQ(DMA1_Stream0_IRQn);
@@ -220,6 +251,11 @@ void RemoraComms::resetSpi()
         __HAL_RCC_SPI4_FORCE_RESET();
         __HAL_RCC_SPI4_RELEASE_RESET();
     }
+    else if (this->spiType == SPI3)
+    {
+        __HAL_RCC_SPI3_FORCE_RESET();
+        __HAL_RCC_SPI3_RELEASE_RESET();
+    }
     else
     {
         __HAL_RCC_SPI1_FORCE_RESET();
@@ -237,6 +273,9 @@ void RemoraComms::rearm()
     RX_STREAM->CR &= ~DMA_SxCR_EN;
     TX_STREAM->CR &= ~DMA_SxCR_EN;
     while ((RX_STREAM->CR & DMA_SxCR_EN) || (TX_STREAM->CR & DMA_SxCR_EN)) {}
+
+    // snapshot ptrTxData with byte-63 CRC-8 while TX DMA is stopped
+    RemoraLink::prepareTxFrame(this->ptrTxData, &this->spiTxBuffer);
 
     // the only way to empty the TX FIFO: reset the peripheral, then its configuration as
     // HAL_SPI_Init left it (CFG1 / CFG2 take writes only while SPE is 0)

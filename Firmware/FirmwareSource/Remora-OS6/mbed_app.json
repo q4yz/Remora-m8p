@@ -26,6 +26,13 @@
             "target.components_add" : ["SD"]
         },
         
+        "CREALITY_V431": {
+            "target.mbed_app_start": "0x08007000",
+            "target.console-uart": false,
+            "target.stdio_uart_tx": "PA_9",
+            "target.stdio_uart_rx": "PA_10",
+            "target.c_lib": "std"
+        },
         "EBB42": {
             "target.mbed_rom_size": "0x20000",
             "target.console-uart": false,
@@ -53,8 +60,8 @@
             "platform.stdio-baud-rate": 115200,
             "platform.minimal-printf-enable-floating-point": true,
             "platform.minimal-printf-set-floating-point-max-decimals": 2,
-            "target.stdio_uart_tx": "PE_8",
-            "target.stdio_uart_rx": "PE_7",
+            "target.stdio_uart_tx": "PA_9",
+            "target.stdio_uart_rx": "PA_10",
             "target.c_lib": "std",
             "target.features_add": ["STORAGE"],
             "sd.SPI_MOSI": "PB_15",
@@ -123,6 +130,8 @@
         "OCTOPUS_429": {
             "target.mbed_app_start": "0x08008000",
             "platform.stdio-baud-rate": 115200,
+            "platform.minimal-printf-enable-floating-point": true,
+            "platform.minimal-printf-set-floating-point-max-decimals": 2,
             "target.stdio_uart_tx": "PA_9",
             "target.stdio_uart_rx": "PA_10",
             "target.features_add": ["STORAGE"]
@@ -142,6 +151,8 @@
         "OCTOPUS_446": {
             "target.mbed_app_start": "0x08008000",
             "platform.stdio-baud-rate": 115200,
+            "platform.minimal-printf-enable-floating-point": true,
+            "platform.minimal-printf-set-floating-point-max-decimals": 2,
             "target.stdio_uart_tx": "PA_9",
             "target.stdio_uart_rx": "PA_10",
             "target.features_add": ["STORAGE"]

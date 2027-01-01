@@ -11,15 +11,15 @@ void createTMC2208()
 {
     printf("Make TMC2208\n");
 
-    const char* comment = module["Comment"];
-    printf("%s\n",comment);
+    const char* comment = module["Comment"] | "";
+    printf("%s\n", comment);
 
-    const char* RxPin = module["RX pin"];
+    const char* RxPin = module["RX pin"] | "";
     float RSense = module["RSense"];
     uint8_t address = module["Address"];
     uint16_t current = module["Current"];
     uint16_t microsteps = module["Microsteps"];
-    const char* stealth = module["Stealth chop"];
+    const char* stealth = module["Stealth chop"] | "";
     uint16_t stall = module["Stall sensitivity"];
 
     bool stealthchop;
@@ -38,8 +38,8 @@ void createTMC2208()
     Module* tmc = new TMC2208(RxPin, RSense, current, microsteps, stealthchop);
 
     printf("\nStarting the COMMS thread\n");
-    commsThread->startThread();
     commsThread->registerModule(tmc);
+    commsThread->startThread();
 
     tmc->configure();
 

@@ -84,6 +84,10 @@ int rp1spi_init(uint8_t spi_num, uint8_t cs_num, uint8_t mode, uint32_t freq)
 {
     DEBUG_PRINT("rp1spi_init(), SPI%d\n", spi_num);
 
+    if (spi_num >= SPI_DEV) {
+        return -1;
+    }
+
     struct dw_spi       *dws;
     struct dw_spi_cfg   *cfg;
     struct spi_device   *dev;
@@ -174,7 +178,7 @@ int rp1spi_init(uint8_t spi_num, uint8_t cs_num, uint8_t mode, uint32_t freq)
     uint32_t baudr = dw_readl(dws, DW_SPI_BAUDR);
     DEBUG_PRINT("clk_div = %d\n", baudr);
 
-    baudr = dws->max_freq / dw_readl(dws, DW_SPI_BAUDR);
+    baudr = baudr ? (dws->max_freq / baudr) : 0;
     DEBUG_PRINT("BAUDR = %d hz\n", baudr);
 
     // Enable controller after writing control registers

@@ -26,7 +26,7 @@ void SoftPWM::setMaxPwm(int pwmMax)
 
 void SoftPWM::setPwmSP(int newPwmSP)
 {
-	this->pwmSP = newPwmSP; //confine(newPwmSP, 0, pwmMax);
+	this->pwmSP = confine(newPwmSP, 0, this->pwmMax);
 }
 
 

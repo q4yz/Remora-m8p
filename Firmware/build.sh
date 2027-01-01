@@ -40,7 +40,21 @@ TARGETS=(
     # BTT Manta M8P V2.0: STM32H723ZET6
     "MANTA8_V2|MANTA8_V2||BUILD/MANTA8_V2/GCC_ARM-RELEASE|STM32H723/BTT_MANTA_M8P_V2"
     "MANTA8_V2_DEBUG|MANTA8_V2|-D REMORA_DEBUG=1|BUILD/MANTA8_V2_DEBUG|STM32H723/BTT_MANTA_M8P_V2_DEBUG"
+    # the same board with the SPI link on its "SPI" header (SPI3, CS PA15) instead of EXP2
+    "MANTA8_V2_SPI_HEADER|MANTA8_V2|-D BOARD_LINK_SPI_HEADER=1|BUILD/MANTA8_V2_SPI_HEADER|STM32H723/BTT_MANTA_M8P_V2_SPI_HEADER"
+    "MANTA8_V2_SPI_HEADER_DEBUG|MANTA8_V2|-D BOARD_LINK_SPI_HEADER=1 -D REMORA_DEBUG=1|BUILD/MANTA8_V2_SPI_HEADER_DEBUG|STM32H723/BTT_MANTA_M8P_V2_SPI_HEADER_DEBUG"
+    # Serial IO nodes: driven by the host's io-board component over a UART (e.g. a filament
+    # changer). Creality V4.3.1 (STM32F103RE, Ender-3 V2 Neo), and the Manta M8P V2
+    "CREALITY_V431|CREALITY_V431||BUILD/CREALITY_V431|STM32F103/CREALITY_V431_AMS"
+    "MANTA8_V2_AMS|MANTA8_V2|-D REMORA_SERIAL_NODE=1|BUILD/MANTA8_V2_AMS|STM32H723/BTT_MANTA_M8P_V2_AMS"
 )
+
+# the serial nodes report the commit they were built from (CFG_INFO): the last one that changed the
+# firmware's source, so that committing the binaries does not make them out of date
+src=(. ":(exclude)mbed-os")
+commit=$(git log -1 --format=%H -- "${src[@]}" 2>/dev/null | cut -c1-8)
+dirty=0
+[ -n "$(git status --porcelain --ignore-submodules=all -- "${src[@]}" 2>/dev/null)" ] && dirty=1
 
 failed=()
 for t in "${TARGETS[@]}"; do
@@ -49,6 +63,11 @@ for t in "${TARGETS[@]}"; do
     built=$((built + 1))
 
     echo "== $name"
+    case "$name" in
+        CREALITY_V431|MANTA8_V2_AMS)
+            opts="$opts -D REMORA_GIT_COMMIT=0x${commit:-0}u -D REMORA_GIT_DIRTY=$dirty"
+            echo "   commit ${commit:-unknown}$([ $dirty = 1 ] && echo ', changed files')" ;;
+    esac
     log=$(mktemp)
     # --build only for folders that are not the mbed default
     buildopt=""
@@ -64,8 +83,8 @@ for t in "${TARGETS[@]}"; do
         [ -n "$out" ] && cp "$build/firmware.bin" "$out/$name.bin"
     else
         # compiler errors, else the end of the log (an mbed CLI or Python error has no "error:")
-        if grep -qE "\[Error\]|error:" "$log"; then
-            grep -E "\[Error\]|error:" "$log" | head -10
+        if grep -qE "\[Error\]|error:|undefined reference" "$log"; then
+            grep -E "\[Error\]|error:|undefined reference" "$log" | head -20
         else
             tail -30 "$log"
         fi
@@ -73,6 +92,26 @@ for t in "${TARGETS[@]}"; do
     fi
     rm -f "$log"
 done
+
+# the 8-bit boards: their own firmware with avr-gcc and make (no mbed); skipped without avr-gcc
+if [ -z "$filter" ] || [ "$filter" = "CREALITY_V1_1" ]; then
+    built=$((built + 1))
+    echo "== CREALITY_V1_1"
+    if ! command -v avr-gcc > /dev/null 2>&1; then
+        echo "   skipped: no avr-gcc (Linux / WSL: apt install gcc-avr avr-libc)"
+    elif make -s -C ../Remora-AVR > /tmp/remora-avr.log 2>&1; then
+        grep -E "Program|Data" /tmp/remora-avr.log | head -2
+        if [ "$copy" = 1 ]; then
+            mkdir -p "$BIN/ATmega1284P/CREALITY_V1_1"
+            cp ../Remora-AVR/BUILD/firmware.hex "$BIN/ATmega1284P/CREALITY_V1_1/firmware.hex"
+            echo "   -> FirmwareBin/ATmega1284P/CREALITY_V1_1/firmware.hex"
+        fi
+        [ -n "$out" ] && cp ../Remora-AVR/BUILD/firmware.hex "$out/CREALITY_V1_1.hex"
+    else
+        grep -E "error|Error" /tmp/remora-avr.log | head -10
+        failed+=("CREALITY_V1_1")
+    fi
+fi
 
 if [ "${built:-0}" = 0 ]; then
     echo "no target named '$filter'"

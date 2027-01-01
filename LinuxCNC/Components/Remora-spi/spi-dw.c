@@ -142,7 +142,12 @@ void dw_spi_update_config(struct dw_spi *dws, struct spi_device *spi, struct dw_
 		dw_writel(dws, DW_SPI_CTRLR1, cfg->ndf ? cfg->ndf - 1 : 0);
 
 	/* Note DW APB SSI clock divider doesn't support odd numbers */
-	clk_div = (DIV_ROUND_UP(dws->max_freq, cfg->freq) + 1) & 0xfffe;
+	{
+		uint32_t div = cfg->freq ? (DIV_ROUND_UP(dws->max_freq, cfg->freq) + 1) & 0xfffeU : 0xfffeU;
+		if (div < 2) div = 2;
+		if (div > 0xfffeU) div = 0xfffeU;
+		clk_div = (uint16_t)div;
+	}
 	speed_hz = dws->max_freq / clk_div;
 
 	if (dws->current_freq != speed_hz) {
@@ -163,9 +168,12 @@ void dw_spi_update_config(struct dw_spi *dws, struct spi_device *spi, struct dw_
  */
 int dw_spi_poll_transfer(struct dw_spi *dws)
 {
+	uint32_t limit = 1000000;
 	do {
 		dw_writer(dws);
 		dw_reader(dws);
+		if (--limit == 0)
+			return -1;
 	} while (dws->rx_len);
 
 	return 0;

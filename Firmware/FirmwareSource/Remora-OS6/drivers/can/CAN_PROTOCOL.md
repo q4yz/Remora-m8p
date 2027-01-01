@@ -94,6 +94,7 @@ time, each acknowledged on CONFIG REPLY `0x580 + n` (byte 0 command, 1 index,
 | `0x01` | BEGIN | module count |
 | `0x02` | MODULE | index, type, 5 data bytes |
 | `0x03` | END | module count, 16-bit sum over all type + data bytes |
+| `0x04` | INFO | no configuration: which firmware the node runs. Answered in any state with 8 bytes: `0x04`, 0, 0, git commit (first 8 digits, u32 little endian, 0: unknown), flags (bit 0: built from changed files). Older nodes do not answer |
 
 Without a reply within 50 ms a frame is sent again (3 times, then the
 transfer starts over after 1 s); the node answers a repeated frame again

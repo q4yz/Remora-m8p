@@ -19,12 +19,14 @@
 #include "configuration.h"
 
 // NODE_SERIAL_TEST: the board's serialTestMain.cpp has the main() of the USB serial test firmware
-#if defined(REMORA_CAN_NODE) && !defined(NODE_SERIAL_TEST)
+#if (defined(REMORA_CAN_NODE) || defined(REMORA_SERIAL_NODE)) && !defined(NODE_SERIAL_TEST)
 
 #include "CanNode.h"
 #include "tickTimer.h"
+#ifdef REMORA_SERIAL_NODE
+#include "SerialCanBus.h"
+#else
 #include "nodeConsole.h"
-
 #define NODE_CAN_BITRATE    1000000         // fixed in phase 1, must match "CAN" "Bitrate" on the hub
 #define NODE_STATUS_MS      2000            // debug status line period
 
@@ -39,6 +41,7 @@ static const char* stateName(uint8_t state)
     }
     return "?";
 }
+#endif
 
 static CanNode* baseNode = nullptr;
 
@@ -53,12 +56,16 @@ int main()
     watchdog.start(2000);
 
     // static: in RAM (.bss), not on the stack. Bare metal has one small stack for main() and every
-    // interrupt (and newlib's printf); with the RGB chain buffers CanNode grew past 1 KB, main()'s
-    // frame to 1.4 KB, and the node no longer started (no USB console, no CAN ACK). Function-local
-    // statics are still constructed here, after the mbed / HAL start-up, on the first pass.
-    CanBus* can = canBusCreate(NODE_CAN_BITRATE);   // the board's controller (board.h: BOARD_CAN)
-    static CanNode node(can);
+    // interrupt (and newlib's printf); with the RGB chain buffers CanNode grew past 1 KB.
+#ifdef REMORA_SERIAL_NODE
+    static SerialCanBus serialBus(NODE_LINK_TX, NODE_LINK_RX, SERIAL_NODE_BAUD_DEFAULT);
+    CanBus* bus = &serialBus;
+#else
+    CanBus* bus = canBusCreate(NODE_CAN_BITRATE);   // the board's controller (board.h: BOARD_CAN)
+#endif
+    static CanNode node(bus);
 
+#ifndef REMORA_SERIAL_NODE
     // USB serial number = node UUID, also visible in the Windows device manager / lsusb -v
     char uuid[13];
     for (int i = 0; i < 6; i++) snprintf(&uuid[2 * i], 3, "%02x", node.getUuid()[i]);
@@ -66,12 +73,14 @@ int main()
 
     printf("\nRemora CAN node, %s\n", BOARD_NAME);
     printf("UUID %s, SystemCoreClock %lu Hz\n", uuid, (unsigned long)SystemCoreClock);
-    can->start();                           // prints the result
+#endif
+    bus->start();
     baseNode = &node;
     if (tickTimerStart(CAN_NODE_BASE_FREQ, baseTick)) tickTimerRun(true);
+#ifndef REMORA_SERIAL_NODE
     printf("base thread %d Hz (step generators)\n", CAN_NODE_BASE_FREQ);
-
     uint32_t lastStatus = 0;
+#endif
 
     while (1)
     {
@@ -79,6 +88,7 @@ int main()
         uint32_t now = remoraMillis();
 
         node.service(now);
+#ifndef REMORA_SERIAL_NODE
         nodeConsoleService();
 
         if (now - lastStatus >= NODE_STATUS_MS)
@@ -129,8 +139,9 @@ int main()
                            (int)(accel.getMaxPeak() * 3.9f));
                 }
             }
-            can->printStatus();
+            bus->printStatus();
         }
+#endif
     }
 }
 

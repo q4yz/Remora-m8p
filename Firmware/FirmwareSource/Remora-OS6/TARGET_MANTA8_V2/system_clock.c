@@ -17,12 +17,14 @@
 
 #include "stm32h7xx.h"
 #include "mbed_toolchain.h"
+#include "crumb.h"
 
 uint8_t SetSysClock_PLL_HSE(uint8_t bypass)
 {
     RCC_OscInitTypeDef osc = {0};
     RCC_ClkInitTypeDef clk = {0};
 
+    crumb(bypass ? "SetSysClock_PLL_HSE(bypass)" : "SetSysClock_PLL_HSE(crystal)");
     // the system clock on HSI, PLL1 off: HAL_RCC_OscConfig refuses to change a running system PLL
     if ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_HSI) {
         RCC->CR |= RCC_CR_HSION;
@@ -36,6 +38,7 @@ uint8_t SetSysClock_PLL_HSE(uint8_t bypass)
     HAL_PWREx_ConfigSupply(PWR_LDO_SUPPLY);
     __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
     while (!__HAL_PWR_GET_FLAG(PWR_FLAG_VOSRDY)) {}
+    crumb("clock: supply LDO, VOS1 ready");
 
     osc.OscillatorType = RCC_OSCILLATORTYPE_HSI48 | RCC_OSCILLATORTYPE_HSE;
     osc.HSEState = bypass ? RCC_HSE_BYPASS : RCC_HSE_ON;
@@ -51,8 +54,10 @@ uint8_t SetSysClock_PLL_HSE(uint8_t bypass)
     osc.PLL.PLLVCOSEL = RCC_PLL1VCOWIDE;
     osc.PLL.PLLFRACN = 0;
     if (HAL_RCC_OscConfig(&osc) != HAL_OK) {
+        crumb("clock: HAL_RCC_OscConfig FAILED");
         return 0;
     }
+    crumb("clock: HSE + PLL1 on");
 
     clk.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2
                   | RCC_CLOCKTYPE_D3PCLK1 | RCC_CLOCKTYPE_D1PCLK1;
@@ -64,7 +69,9 @@ uint8_t SetSysClock_PLL_HSE(uint8_t bypass)
     clk.APB2CLKDivider = RCC_APB2_DIV2;
     clk.APB4CLKDivider = RCC_APB4_DIV2;
     if (HAL_RCC_ClockConfig(&clk, FLASH_LATENCY_2) != HAL_OK) {
+        crumb("clock: HAL_RCC_ClockConfig FAILED");
         return 0;
     }
+    crumb("clock: 400 MHz OK");
     return 1;
 }

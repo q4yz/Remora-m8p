@@ -100,6 +100,14 @@ void canIoConfigure(uint8_t pin, bool output, uint8_t modifier, bool level)
     GPIO_TypeDef* port = portOf(pin);
     if (!port) return;
     clockOn(port);
+#ifdef TARGET_STM32F1
+    // PA15, PB3 and PB4 belong to JTAG after a reset (SWD on PA13 / PA14 stays)
+    if (pin == CAN_PIN(0, 15) || pin == CAN_PIN(1, 3) || pin == CAN_PIN(1, 4))
+    {
+        __HAL_RCC_AFIO_CLK_ENABLE();
+        __HAL_AFIO_REMAP_SWJ_NOJTAG();
+    }
+#endif
 
     uint16_t mask = (uint16_t)(1u << CAN_PIN_NUMBER(pin));
     if (output) HAL_GPIO_WritePin(port, mask, level ? GPIO_PIN_SET : GPIO_PIN_RESET);     // no glitch when it turns on
@@ -114,10 +122,30 @@ void canIoConfigure(uint8_t pin, bool output, uint8_t modifier, bool level)
 }
 
 
+// the pin byte is the STM32 PinName (port << 4 | number)
+#define ANALOG_PINS 4                       // CAN_NODE_ANALOG
+static analogin_t analogIn[ANALOG_PINS];
+static uint8_t analogPin[ANALOG_PINS];
+static int analogUsed = 0;
+
 void canIoRelease(uint8_t pin)
 {
     GPIO_TypeDef* port = portOf(pin);
     if (port) HAL_GPIO_DeInit(port, (uint16_t)(1u << CAN_PIN_NUMBER(pin)));
+
+    for (int i = 0; i < analogUsed; i++)
+    {
+        if (analogPin[i] == pin)
+        {
+            analogUsed--;
+            if (i < analogUsed)
+            {
+                analogPin[i] = analogPin[analogUsed];
+                analogIn[i] = analogIn[analogUsed];
+            }
+            break;
+        }
+    }
 }
 
 
@@ -139,19 +167,21 @@ void canIoSetOutput(uint8_t pin, bool output)
 {
     GPIO_TypeDef* port = portOf(pin);
     if (!port) return;
-    uint32_t shift = 2u * CAN_PIN_NUMBER(pin);
+    uint32_t num = CAN_PIN_NUMBER(pin);
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
+#ifdef TARGET_STM32F1
+    volatile uint32_t* cr = (num < 8u) ? &port->CRL : &port->CRH;
+    uint32_t shift = 4u * (num & 7u);
+    /* 0x2 = 2 MHz output push-pull, 0x8 = input with pull-up/pull-down */
+    *cr = (*cr & ~(0xFu << shift)) | ((output ? 0x2u : 0x8u) << shift);
+#else
+    uint32_t shift = 2u * num;
     port->MODER = (port->MODER & ~(3u << shift)) | ((output ? 1u : 0u) << shift);     // 01 output, 00 input
+#endif
     __set_PRIMASK(primask);
 }
 
-
-// the pin byte is the STM32 PinName (port << 4 | number)
-#define ANALOG_PINS 4                       // CAN_NODE_ANALOG
-static analogin_t analogIn[ANALOG_PINS];
-static uint8_t analogPin[ANALOG_PINS];
-static int analogUsed = 0;
 
 bool canIoAnalogCapable(uint8_t pin)
 {

@@ -18,7 +18,7 @@
 #define MIN3(a,b,c) (MIN(MIN(a,b),c))
 #define __bf_shf(x) (__builtin_ffsll(x)-1)
 #define BIT(a)           (0x1U << (a))
-#define GENMASK(a, b)    (((unsigned) -1 >> (31 - (b))) & ~((1U << (a)) - 1))
+#define GENMASK(h, l)    (((~0U) >> (31 - (h))) & ~((1U << (l)) - 1))
 #define FIELD_PREP(_mask, _val)						\
 	({								\
 		((typeof(_mask))(_val) << __bf_shf(_mask)) & (_mask);	\

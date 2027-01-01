@@ -59,6 +59,7 @@ Pin::Pin(std::string portAndPin, int dir, int modifier) :
                 break;
             case NONE:
             case PULLNONE:
+            default:
                 printf("  Setting pin as No Pull\n");
                 this->pull = GPIO_NOPULL;
                 break;
@@ -66,7 +67,7 @@ Pin::Pin(std::string portAndPin, int dir, int modifier) :
     }
     else
     {
-        this->mode = GPIO_MODE_OUTPUT_PP;
+        this->mode = (this->modifier == OPENDRAIN) ? GPIO_MODE_OUTPUT_OD : GPIO_MODE_OUTPUT_PP;
         this->pull = GPIO_NOPULL;
     }
 
@@ -81,15 +82,18 @@ void Pin::configPin()
     GPIO_TypeDef* gpios[6] ={GPIOA,GPIOB,GPIOC,GPIOD,GPIOE,GPIOF};
     
 
-    if (this->portAndPin[0] == 'P') // PXXX e.g.PA2 PC15
+    if (this->portAndPin.size() >= 4 && this->portAndPin[0] == 'P') // PXXX e.g.PA_2 PC_15
     {  
         this->portIndex     = this->portAndPin[1] - 'A';
         this->pinNumber     = this->portAndPin[3] - '0';       
-        uint16_t pin2       = this->portAndPin[4] - '0';       
 
-        if (pin2 <= 8) 
+        if (this->portAndPin.size() >= 5)
         {
-            this->pinNumber = this->pinNumber * 10 + pin2;
+            uint16_t pin2 = this->portAndPin[4] - '0';
+            if (pin2 <= 9)
+            {
+                this->pinNumber = this->pinNumber * 10 + pin2;
+            }
         }
 
         this->pin = 1 << this->pinNumber; // this is equivalent to GPIO_PIN_x definition
@@ -208,11 +212,7 @@ PwmOut* Pin::hardware_pwm()
 {
     if (this->portIndex == 0)
     {
-        if (this->pinNumber == 0) { return new mbed::PwmOut(PA_0); }
         if (this->pinNumber == 1) { return new mbed::PwmOut(PA_1); }
-        //if (this->pinNumber == 2) { return new mbed::PwmOut(PA_2); }
-        //if (this->pinNumber == 3) { return new mbed::PwmOut(PA_3); }
-        if (this->pinNumber == 5) { return new mbed::PwmOut(PA_5); }
         if (this->pinNumber == 6) { return new mbed::PwmOut(PA_6); }
         if (this->pinNumber == 7) { return new mbed::PwmOut(PA_7); }
     }
@@ -223,12 +223,8 @@ PwmOut* Pin::hardware_pwm()
     }
     else if (this->portIndex == 2)
     {
-        if (this->pinNumber == 0) { return new mbed::PwmOut(PC_0); }
         if (this->pinNumber == 1) { return new mbed::PwmOut(PC_1); }
         if (this->pinNumber == 2) { return new mbed::PwmOut(PC_2); }
-        if (this->pinNumber == 3) { return new mbed::PwmOut(PC_3); }
-        if (this->pinNumber == 4) { return new mbed::PwmOut(PC_4); }
-        if (this->pinNumber == 5) { return new mbed::PwmOut(PC_5); }
     }
     return nullptr;
 }
