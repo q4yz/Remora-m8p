@@ -246,6 +246,30 @@ static void moveTests()
         CHECK(fabs(r.host.cmd.moved - 2.0) < 0.001 && r.node->getPosMotorPosition(0) == before + 200);
     }
 
+    /* the direction changes, from a standstill */
+    for (double mm : { 20.0, -20.0, -20.0, 20.0 })
+    {
+        r.move(mm, 50);
+        r.run(1500);
+        CHECK(r.host.cmd.done && !r.host.cmd.error && fabs(r.host.cmd.moved - mm) < 0.01);
+    }
+
+    /* feed-follow turns back while the motor runs: it brakes, turns and arrives */
+    r.host.follow.enable = true;
+    r.run(50);                              /* follows from the target it finds here */
+    for (int dir = 1; dir >= -1; dir -= 2)
+    {
+        int32_t from = r.node->getPosMotorPosition(0);
+        r.host.follow.target = dir * 100;
+        r.run(500);
+        CHECK(r.node->getPosMotorMoving(0) && abs(r.node->getPosMotorPosition(0) - from) > 1000);
+        r.host.follow.target = 0;
+        r.run(3000);
+        CHECK(!r.node->getPosMotorMoving(0) && r.node->getPosMotorPosition(0) == from);
+    }
+    r.host.follow.enable = false;
+    r.run(100);
+
     /* the target frame is lost */
     r.loseTargets = 1;
     r.move(5, 50);

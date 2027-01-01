@@ -578,7 +578,7 @@ void CanNode::baseTick()
         if (add == 0) continue;
 
         int32_t rem = pm.targetSteps - pm.count;
-        if (rem == 0 || (rem > 0 && add < 0) || (rem < 0 && add > 0))
+        if (rem == 0)
         {
             pm.addValue = 0;
             pm.moving = false;
@@ -703,6 +703,7 @@ void CanNode::handlePosCmd(const canFrame_t& frame)
         if (pm.targetSteps != pm.count && pm.maxSpeed > 0.0f)
         {
             this->setPosMotorEnable(pm, true);
+            if (!pm.moving) pm.curSpeed = 0.0f;     // standing: no speed left over from the last move
             pm.moving = true;
         }
         else
